@@ -1,0 +1,114 @@
+import {
+  CampaignStateResponse,
+  BusinessDetails,
+  Strategy,
+  SpendLogEntry,
+  ExecutionLogEntry
+} from "./types";
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+export const getCampaignState = async (): Promise<CampaignStateResponse> => {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/state`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch state: ${res.statusText}`);
+  }
+  return res.json();
+};
+
+export const runPhase1 = async (prompt: string): Promise<{ status: string }> => {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/run-phase1`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ prompt }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to trigger Phase 1" }));
+    throw new Error(err.detail || `Failed to trigger Phase 1`);
+  }
+  return res.json();
+};
+
+export const approvePhase2 = async (strategy: Strategy): Promise<{ status: string }> => {
+  const approvalPayload = {
+    objective: strategy.objective,
+    content_pillars: strategy.content_pillars,
+    tone: strategy.tone,
+  };
+  const res = await fetch(`${API_BASE_URL}/api/campaign/approve-phase2`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(approvalPayload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to approve strategy" }));
+    throw new Error(err.detail || `Failed to approve strategy`);
+  }
+  return res.json();
+};
+
+export const resetCampaign = async (): Promise<{ status: string }> => {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/reset`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to reset session" }));
+    throw new Error(err.detail || `Failed to reset session`);
+  }
+  return res.json();
+};
+
+export const getExportUrl = (): string => {
+  return `${API_BASE_URL}/api/campaign/export`;
+};
+
+export const getAssetUrl = (path: string): string => {
+  const normalized = path.replace(/\\/g, "/");
+  const idx = normalized.indexOf("outputs/");
+  const cleanPath = idx !== -1 ? normalized.substring(idx + 8) : normalized;
+  return `${API_BASE_URL}/api/campaign/assets/${cleanPath}`;
+};
+
+export const getSpendLog = async (): Promise<SpendLogEntry[]> => {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/spend-log`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error("Failed to fetch spend logs");
+  }
+  const rawLogs = await res.json();
+  return rawLogs.map((log: any) => ({
+    date: log["Date"] || log["date"] || "",
+    agent: log["Agent"] || log["agent"] || "",
+    tool: log["Tool / API"] || log["tool"] || "",
+    cost: log["Cost (\u20b9)"] || log["cost"] || 0.0,
+    running_total: log["Running Total (\u20b9)"] || log["running_total"] || 0.0,
+  }));
+};
+
+export const getExecutionTrace = async (): Promise<ExecutionLogEntry[]> => {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/logs/trace`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error("Failed to fetch execution trace");
+  }
+  return res.json();
+};
+
+export const getReadme = async (): Promise<string> => {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/readme`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error("Failed to fetch README");
+  }
+  const data = await res.json();
+  return data.content || "";
+};

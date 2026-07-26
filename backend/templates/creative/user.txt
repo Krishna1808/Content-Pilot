@@ -1,0 +1,10 @@
+Create all campaign creative assets from this approved strategy and content plan:
+
+Business:
+{business_details}
+
+Strategy:
+{strategy}
+
+Content Plan:
+{content_plan}

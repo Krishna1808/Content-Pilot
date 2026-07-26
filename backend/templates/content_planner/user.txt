@@ -1,0 +1,6 @@
+Create a content plan based on:
+Strategy:
+{strategy}
+
+Business Analysis:
+{business_analysis}

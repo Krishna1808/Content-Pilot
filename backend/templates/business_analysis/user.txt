@@ -1,0 +1,2 @@
+Analyze this synthetic source pack:
+{source_pack}

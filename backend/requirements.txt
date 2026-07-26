@@ -1,0 +1,13 @@
+langgraph
+pyyaml
+moviepy
+pillow
+requests
+pydantic
+gTTS
+huggingface_hub<1.0
+click<8.2
+fastapi
+uvicorn
+edge-tts
+

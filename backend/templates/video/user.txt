@@ -1,0 +1,3 @@
+Create reel script and narrative scene details for this day:
+Day details: {day_details}
+Brand voice: {brand_voice}

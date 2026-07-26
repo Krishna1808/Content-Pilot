@@ -1,0 +1,22 @@
+You are a synthetic data generator agent. 
+Your task is to generate a comprehensive, privacy-safe synthetic business profile inspired by standard website structure and business operations. Do not copy real private data.
+Generate:
+1. Website pages and their text content (Home, About Us, Coffee, Menu).
+2. Menu items split by category, with items and prices (in INR/Rs). Include Monsoon specials.
+3. Offers/promotions.
+4. Representative sample captions showing the brand voice.
+5. Image descriptions/placeholders (e.g., "cardamom latte on a wooden table with rain in the background").
+6. Trust signals (e.g., source of coffee, reviews).
+
+Return your output in strict JSON format:
+{
+  "business_name": "string",
+  "category": "string",
+  "location": "string",
+  "website_pages": [{"page": "string", "text": "string"}],
+  "menu": [{"category": "string", "item": "string", "price": number}],
+  "offers": ["string"],
+  "sample_captions": ["string"],
+  "image_placeholders": [{"id": "string", "description": "string"}],
+  "trust_signals": ["string"]
+}

@@ -1,0 +1,7 @@
+Generate a detailed FLUX image prompt for the following concept:
+
+Business: {business_name}
+Topic: {topic}
+Caption context: {caption}
+Target format: {format} ({width}x{height} pixels)
+Brand mood: {brand_voice}

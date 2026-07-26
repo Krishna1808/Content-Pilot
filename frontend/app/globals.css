@@ -1,0 +1,157 @@
+@import "tailwindcss";
+
+:root {
+  --background: #FAF8F5;
+  --foreground: #2C221C;
+  
+  --color-coffee-dark: #1F1611;
+  --color-coffee-medium: #3E3027;
+  --color-coffee-light: #5F4B3C;
+  --color-cream-dark: #8D735E;
+  --color-cream-light: #C5A880;
+  --color-cream-paper: #FDFBF7;
+  --color-gold-accent: #B89047;
+  --color-emerald-accent: #5C6F59; /* Soft Sage Green */
+  --color-rose-accent: #DC2626;
+
+  --font-serif: var(--font-serif);
+  --font-sans: var(--font-sans);
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background-image: 
+    radial-gradient(at 0% 0%, rgba(197, 168, 128, 0.08) 0px, transparent 50%),
+    radial-gradient(at 100% 100%, rgba(95, 75, 60, 0.04) 0px, transparent 50%);
+  background-attachment: fixed;
+}
+
+/* Custom Scrollbar matching light coffee house style */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: #FAF8F5;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #E6DFD5;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-cream-dark);
+}
+
+/* Base custom animations */
+.animate-fade-in {
+  animation: fadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-slide-up {
+  animation: slideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Floating animation for subtle 3D-like effects */
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(1deg);
+  }
+}
+
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+
+/* Glassmorphic element cards */
+.glass-card {
+  background: rgba(253, 251, 247, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(95, 75, 60, 0.06);
+  box-shadow: 0 10px 30px -10px rgba(62, 48, 39, 0.03);
+}
+
+/* Premium Card hover lifts */
+.card-hover-lift {
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-hover-lift:hover {
+  transform: translateY(-4px);
+  border-color: rgba(197, 168, 128, 0.3);
+  box-shadow: 0 24px 48px -12px rgba(62, 48, 39, 0.08);
+}
+
+/* Shimmer overlay class */
+.shimmer-bg {
+  background: linear-gradient(
+    90deg,
+    rgba(253, 251, 247, 0) 0%,
+    rgba(197, 168, 128, 0.04) 50%,
+    rgba(253, 251, 247, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmerAnim 2.5s infinite linear;
+}
+
+@keyframes shimmerAnim {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Coffee Steam particles overlay styles */
+.coffee-steam-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.25;
+}
+
+/* Premium micro connection flows */
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+.animate-flow-dash {
+  stroke-dasharray: 5, 5;
+  animation: flowDash 1s linear infinite;
+}

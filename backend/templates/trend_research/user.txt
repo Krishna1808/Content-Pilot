@@ -1,0 +1,6 @@
+Analyze trends for the following business:
+Name: {name}
+Category: {category}
+Location: {location}
+USP: {usp}
+Goal: {goal}

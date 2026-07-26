@@ -1,0 +1,3 @@
+Create caption and hashtag details for this feed post:
+Day details: {day_details}
+Brand voice: {brand_voice}

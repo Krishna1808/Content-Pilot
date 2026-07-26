@@ -1,0 +1,57 @@
+import json
+import logging
+from agents.state_model import AgentState
+from agents.template_manager import load_template
+import agents.llm_helper as llm_helper
+from services.llm_client import LLMClient
+
+logger = logging.getLogger("ContentPilot.ContentWriterAgent")
+
+
+def run_content_writer_agent(state: AgentState) -> AgentState:
+    logger.info("Starting Content Writer Agent...")
+    content_plan = state["content_plan"]
+    strategy = state["strategy"]
+    config = state["config"]
+
+    try:
+        system_prompt = load_template("content_writer", "system")
+        user_prompt = load_template(
+            "content_writer",
+            "user",
+            business_details=json.dumps(state.get("business_details", {}), indent=2),
+            strategy=json.dumps(strategy, indent=2),
+            content_plan=json.dumps(content_plan, indent=2),
+        )
+
+        logger.info("Generating copy briefs (captions, scripts, hashtags, image prompts)...")
+        creative = LLMClient("creative", config).generate_json(
+            agent_name="ContentWriterAgent",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+
+        state["creative_assets"] = creative
+        state["execution_logs"].append({
+            "agent": "ContentWriterAgent",
+            "status": "success",
+            "message": "Generated captions, hashtags, reel scripts, and visual prompts successfully."
+        })
+
+    except Exception as e:
+        logger.error(f"Content Writer generation failed: {e}")
+        state["errors"].append(f"ContentWriterAgent error: {str(e)}")
+        # Provide blank creative assets dict to prevent total pipeline failure
+        state["creative_assets"] = {"posts": [], "reels": []}
+        state["execution_logs"].append({
+            "agent": "ContentWriterAgent",
+            "status": "failed",
+            "message": f"Failed to generate creatives: {str(e)}"
+        })
+
+    # Log spend ($0 because Qwen HF inference client is free)
+    state["spend_log"] = llm_helper.log_spend(
+        state["spend_log"], "ContentWriterAgent", "Creative LLM Call (Qwen)", 0.0
+    )
+
+    return state

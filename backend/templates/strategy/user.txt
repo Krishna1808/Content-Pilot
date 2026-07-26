@@ -1,0 +1,6 @@
+Create a strategy based on:
+Business Analysis:
+{business_analysis}
+
+Trend Research:
+{trend_research}

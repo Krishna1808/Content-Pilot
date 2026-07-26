@@ -1,0 +1,5 @@
+Perform compliance review on the entire state:
+Facts: {facts}
+Posts: {posts}
+Reels: {reels}
+Plan: {content_plan}

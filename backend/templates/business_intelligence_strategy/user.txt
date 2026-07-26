@@ -1,0 +1,7 @@
+Create source pack, business analysis, and marketing strategy for:
+
+Business:
+{business_details}
+
+Trend Research:
+{trend_research}

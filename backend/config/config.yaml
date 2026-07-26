@@ -1,0 +1,39 @@
+business:
+  category: "Specialty coffee caf\xE9 + all-day light dining"
+  goal: "Campaign Brief: Launch our new Hazelnut Cold Brew with a 20% discount. Target\
+    \ college students and young professionals. Increase caf\xE9 visits and Instagram\
+    \ engagement. Highlight our cozy ambience and premium coffee.\n\nObjective: Increase\
+    \ caf\xE9 visits and Instagram engagement\nProducts: Hazelnut Cold Brew\nOffer:\
+    \ 20% discount\nAudience: college students and young professionals\nTheme: Premium\
+    \ hazelnut cold brew summer launch"
+  location: Koregaon Park, Pune, Maharashtra
+  name: "Brew & Bloom Caf\xE9"
+  tone: Warm and energetic
+  usp: Cozy, work-friendly ambience; specialty single-origin coffee; fresh in-house
+    bakes; free Wi-Fi; seasonal menu storytelling
+paths:
+  analysis: outputs/analysis
+  content_plan: outputs/content_plan
+  logs: outputs/logs
+  outputs_root: outputs
+  posts: outputs/posts
+  readme: outputs/README.md
+  reels: outputs/reels
+  source_pack: outputs/source_pack
+  spend_log: outputs/spend_log.csv
+  strategy: outputs/strategy
+settings:
+  bg_music_path: assets/audio/monsoon_lofi.mp3
+  budget_cap: 100.0
+  business_llm_model: Qwen/Qwen2.5-72B-Instruct
+  business_llm_provider: none
+  creative_llm_model: Qwen/Qwen2.5-72B-Instruct
+  creative_llm_provider: none
+  hf_image_inference_provider: fal-ai
+  hf_llm_delay_sec: 1.0
+  hf_llm_timeout_sec: 120
+  image_model: black-forest-labs/FLUX.1-schnell
+  image_provider: huggingface
+  llm_provider: huggingface
+  tts_type: gtts
+  use_cache: true

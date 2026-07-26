@@ -1,0 +1,6 @@
+Generate a synthetic source pack for this business:
+Name: {name}
+Category: {category}
+Location: {location}
+USP: {usp}
+Goal: {goal}
