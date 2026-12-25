@@ -188,7 +188,8 @@ export function Home({
   cost,
 }: Props & { draftKey: string; cost: number }) {
   const ready = !!s.review_report?.ready_for_export;
-  const flagged = !!s.review_report && !ready;
+  const flagged = s.review_report?.status === "failed";
+  const pending = !!s.review_report && !ready && !flagged;
   const review = !!s.strategy && !ready;
   const stats = [
     { icon: Images, name: "Posts", value: s.posts?.length || 0, to: "posts" },
@@ -223,6 +224,7 @@ export function Home({
               ? "Your draft needs review"
               : ready
                 ? "Your campaign is ready"
+                : pending ? "Review your posts"
                 : review
                   ? "Review your strategy"
                   : "What will you create today?"}
@@ -241,7 +243,7 @@ export function Home({
                 ? "workflow"
                 : flagged
                   ? "spend"
-                  : ready
+                  : ready || pending
                     ? "posts"
                     : review
                       ? "strategy"
@@ -253,7 +255,7 @@ export function Home({
             ? "View activity"
             : flagged
               ? "View review flags"
-              : ready
+              : ready || pending
                 ? "Review media"
                 : review
                   ? "Open strategy"

@@ -26,7 +26,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
   const photo = getAssetUrl(post.image_file_path);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const endpoint = API_BASE_URL + "/api/campaign/posts/" + post.day + "/studio";
-  const payload = JSON.stringify({...form, campaign_id:state.campaign_id, version:post.image_file_path});
+  const payload = JSON.stringify({...form, revision:state.revision, campaign_id:state.campaign_id, version:post.image_file_path});
   const review = state.review_report?.checks.find(c=>c.item === "Day "+post.day+" Gemini poster review" || c.item === "Day "+post.day+" Groq poster review" || c.item==="Gemini poster review");
 
   useEffect(()=>{
@@ -50,6 +50,8 @@ export function CreativeStudio({state, post, onChange}: Props) {
   },[payload,endpoint,open,busy,dirty]);
 
   async function act(action:string) {
+    const manual = action === "approve" && !!post.review_issue;
+    if (manual && !window.confirm(post.review_issue + "\n\nHave you checked this poster yourself and approved it for export?")) return;
     setBusy(action);
     setError("");
     try {
@@ -64,7 +66,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
         return;
       }
       const res=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...JSON.parse(payload),action})});
+        body:JSON.stringify({...JSON.parse(payload),action,manual_review:manual})});
       const result=await res.json();
       if(!res.ok) throw Error(typeof result.detail==="string"?result.detail:"Please check the fields.");
       onChange(result.state);
@@ -75,10 +77,11 @@ export function CreativeStudio({state, post, onChange}: Props) {
   const button="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-bold border border-current/20 disabled:opacity-50";
   const primary=button+" bg-[var(--ink)] text-[var(--canvas)]";
   return <>
+    {!review && post.review_issue && <p className="text-xs">{post.review_issue}</p>}
     {review && <p className="text-xs leading-relaxed"><strong>{review.item.includes("Groq") ? "Groq" : "Gemini"} · {review.status}</strong> {review.note}</p>}
     <div className="flex flex-wrap gap-2">
       <button disabled={!!busy} className={primary} onClick={()=>{setForm(initial);setError("");setPreview("");setOpen(true);dialog.current?.showModal();}}><SlidersHorizontal size={14}/>Edit post</button>
-      <button disabled={!!busy} className={button} onClick={()=>act(post.approved?"unapprove":"approve")}>{post.approved?"Undo approval":"Approve"}</button>
+      <button disabled={!!busy} className={button} onClick={()=>act(post.approved?"unapprove":"approve")}>{post.approved?"Undo approval":post.review_issue?"Approve manually":"Approve"}</button>
       <button disabled={!!busy} className={button} onClick={()=>act("download")}><Download size={14}/>PNG</button>
     </div>
     {!open && error && <p role="alert">{error}</p>}

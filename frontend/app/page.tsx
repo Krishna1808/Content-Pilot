@@ -9,7 +9,8 @@ import {
   getCampaignState,
   runPhase1,
   approvePhase2,
-  resetCampaign,
+  selectCampaign,
+  selectedCampaign,
   getSpendLog,
   getReadme,
 } from "../services/api";
@@ -61,7 +62,7 @@ export default function WorkspacePage() {
     if (
       prevStatusRef.current === "running" &&
       campaignStatus === "idle" &&
-      state?.review_report?.ready_for_export
+      state?.review_report
     ) {
       setShowCompletionNotification(true);
     }
@@ -71,8 +72,11 @@ export default function WorkspacePage() {
   // Sync state helper
   const syncState = async () => {
     try {
+      const id = selectedCampaign();
       const data = await getCampaignState();
-      setState(data.state);
+      if (id !== selectedCampaign() || (data.state.campaign_id ?? "") !== id) return;
+      setState(previous => previous?.campaign_id === data.state.campaign_id &&
+        (previous?.revision ?? 0) > (data.state.revision ?? 0) ? previous : data.state);
       setCampaignStatus(data.status);
 
       if (data.state.posts && spendLogs.length === 0) {
@@ -80,6 +84,7 @@ export default function WorkspacePage() {
           getSpendLog(),
           getReadme(),
         ]);
+        if (id !== selectedCampaign()) return;
         setSpendLogs(logsData);
         setReadme(readmeData);
       }
@@ -95,6 +100,7 @@ export default function WorkspacePage() {
       setLoading(true);
       try {
         const stateData = await getCampaignState();
+        selectCampaign(stateData.state.campaign_id ?? "");
         setState(stateData.state);
         setCampaignStatus(stateData.status);
 
@@ -149,7 +155,7 @@ export default function WorkspacePage() {
       setReadme("");
       setCampaignStatus("running");
       setActiveTab("workflow");
-      await runPhase1(
+      const created = await runPhase1(
         prompt,
         brand && {
           id: brand.id,
@@ -166,6 +172,7 @@ export default function WorkspacePage() {
         },
         name,
       );
+      selectCampaign(created.campaign_id);
       sessionStorage.removeItem(draftKey);
       await syncState();
     } catch (err: any) {
@@ -180,7 +187,8 @@ export default function WorkspacePage() {
       setError(null);
       setCampaignStatus("running");
       setActiveTab("workflow"); // Watch agents compile visuals
-      await approvePhase2(editedStrategy);
+      if (!state?.campaign_id) throw new Error("Select a campaign first.");
+      await approvePhase2(editedStrategy, state);
       await syncState();
     } catch (err: any) {
       setCampaignStatus("idle");
@@ -192,8 +200,9 @@ export default function WorkspacePage() {
     setLoading(true);
     setError(null);
     try {
-      if (!id) await resetCampaign();
+      if (!id) selectCampaign("");
       const response = id ? await reopenCampaign(id) : await getCampaignState();
+      selectCampaign(response.state.campaign_id ?? "");
       setState(response.state);
       setCampaignStatus(response.status);
       setSpendLogs(response.state.spend_log);
@@ -247,8 +256,14 @@ export default function WorkspacePage() {
       )}
       {state?.review_report && !state.review_report.ready_for_export && (
         <div role="status" className="notice">
-          Draft only · Review checks failed. ZIP export is blocked.
-          <button onClick={() => setActiveTab("spend")}>View checks</button>
+          {state.review_report.status === "failed" ? <>
+            Validation failed. ZIP export is blocked.
+            <button onClick={() => setActiveTab("spend")}>View checks</button>
+          </> : <>
+            {state.review_report.status === "manual" ? "Manual review required" : "Awaiting approval"}
+            {" · "}Days {state.review_report.pending_days.join(", ")}
+            <button onClick={() => setActiveTab("posts")}>Review posts</button>
+          </>}
         </div>
       )}
       {state &&
@@ -261,9 +276,9 @@ export default function WorkspacePage() {
             </button>
           </div>
         )}
-      {showCompletionNotification && state?.review_report?.ready_for_export && (
+      {showCompletionNotification && state?.review_report && (
         <div className="notice">
-          Campaign generated{" "}
+          Campaign processing finished{" "}
           <button
             onClick={() => {
               setActiveTab("posts");
@@ -311,7 +326,7 @@ export default function WorkspacePage() {
           />
         )}
         {activeTab === "strategy" && (
-          <StrategyGateView
+          <StrategyGateView key={data.campaign_id}
             state={data}
             status={campaignStatus}
             onApprove={handleApprovePhase2}
@@ -321,7 +336,9 @@ export default function WorkspacePage() {
         {activeTab === "calendar" && (
           <ContentCalendarView state={data} onNavigate={setActiveTab} />
         )}
-        {activeTab === "posts" && <AssetGalleryView key={data.campaign_id} state={data} onChange={setState} />}
+        {activeTab === "posts" && <AssetGalleryView key={data.campaign_id} state={data} onChange={next => {
+          if (next.campaign_id === selectedCampaign()) setState(next);
+        }} />}
         {activeTab === "workflow" && (
           <AgentWorkflowGraph state={data} status={campaignStatus} />
         )}

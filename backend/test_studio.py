@@ -23,7 +23,7 @@ class StudioTests(unittest.TestCase):
                          headline="Hello", cta="Visit", typography="Modern", framing="center"))
         self.state = dict(campaign_id="sample", posts=[self.post], business_details=dict(name="Cafe"),
                           config=dict(paths=dict(posts=str(root))), review_report=dict(ready_for_export=True))
-        self.data = dict(campaign_id="sample", action="preview", version=source, layout="cover",
+        self.data = dict(campaign_id="sample", revision=0, action="preview", version=source, layout="cover",
                          typography="Editorial", headline="Fresh coffee", cta="Visit us", caption="Coffee",
                          color="#293221", accent="#ffea99")
 

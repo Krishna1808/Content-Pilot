@@ -84,6 +84,7 @@ export interface ContentPlan {
 
 export interface PostAsset {
   approved?: boolean;
+  review_issue?: string;
   creative_brief?: {headline:string; cta:string; layout:string; typography:string; color?:string; accent?:string};
   day: number;
   image_prompt: string;
@@ -116,6 +117,8 @@ export interface ComplianceCheck {
 }
 
 export interface ReviewReport {
+  status: "pending" | "manual" | "verified" | "failed";
+  pending_days: number[];
   checks: ComplianceCheck[];
   unsupported_claims_flagged: string[];
   ready_for_export: boolean;
@@ -147,6 +150,7 @@ export interface CampaignSummary {
 }
 
 export interface AgentState {
+  revision?: number;
   campaign_id?: string;
   campaign_name?: string;
   business_details: BusinessDetails;

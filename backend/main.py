@@ -75,7 +75,12 @@ class CampaignBrief(BaseModel):
     brand: Optional[BrandProfile] = None
     prompt: str
 
-class StrategyApproval(BaseModel):
+class CampaignVersion(BaseModel):
+    campaign_id: str = Field(min_length=1)
+    revision: int = Field(ge=0)
+
+
+class StrategyApproval(CampaignVersion):
     objective: str
     content_pillars: list[str]
     tone: str
@@ -140,8 +145,15 @@ def identify_campaign(state, name):
                  created_at=datetime.now(timezone.utc).isoformat())
 
 
-def _get_current_state() -> Dict[str, Any]:
-    state = load_state_from_db(SESSION_ID)
+def _get_current_state(campaign_id=None, revision=None) -> Dict[str, Any]:
+    if campaign_id:
+        state = load_state_from_db("campaign:" + campaign_id)
+        if not state or state.get("campaign_id") != campaign_id:
+            raise HTTPException(404, "Campaign not found.")
+        if revision is not None and revision != state["revision"]:
+            raise HTTPException(409, "Campaign changed. Refresh before continuing.")
+        return state
+    state = load_state_from_db(SESSION_ID) if campaign_id is None else None
     if state and not state.get("campaign_id") and (state.get("strategy") or state.get("posts")):
         identify_campaign(state, state["business_details"]["name"] + " · Original campaign")
         save_state_to_db(SESSION_ID, state)
@@ -174,7 +186,8 @@ def _get_current_state() -> Dict[str, Any]:
             "spend_log": [],
             "execution_logs": []
         }
-        save_state_to_db(SESSION_ID, state)
+        if campaign_id is None:
+            save_state_to_db(SESSION_ID, state)
     return state
 
 def _spawn_thread(target_fn):
@@ -190,13 +203,14 @@ def _spawn_thread(target_fn):
 # API Endpoints
 
 @app.get("/api/campaign/state")
-def get_campaign_state():
+def get_campaign_state(campaign_id: Optional[str] = None):
     """Retrieve the current campaign execution state."""
     is_running = False
     with _THREAD_LOCK:
-        state = _get_current_state()
+        state = _get_current_state(campaign_id)
         if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-            is_running = True
+            active = load_state_from_db(SESSION_ID) or {}
+            is_running = bool(state.get("campaign_id") and active.get("campaign_id") == state["campaign_id"])
     
     return {
         "status": "running" if is_running else "idle",
@@ -274,17 +288,13 @@ def run_phase1(brief: CampaignBrief):
         logger.info("Background thread completed Phase 1.")
         
     _spawn_thread(task)
-    return {"status": "started"}
+    return {"status": "started", "campaign_id": state["campaign_id"]}
 
 @app.post("/api/campaign/approve-phase2")
 @idle_only
 def approve_phase2(approval: StrategyApproval):
     """Save strategy approval and trigger Phase 2 agent workflow (Planner -> Assets -> Review)."""
-    state = _get_current_state()
-    with _THREAD_LOCK:
-        if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-            raise HTTPException(status_code=400, detail="A pipeline task is already executing.")
-            
+    state = _get_current_state(approval.campaign_id, approval.revision)
     if not state.get("strategy"):
         raise HTTPException(status_code=400, detail="No strategy found to approve. Please run Phase 1 first.")
         
@@ -321,7 +331,6 @@ def open_campaign(campaign_id: str):
     if not saved:
         raise HTTPException(status_code=404, detail="Campaign not found.")
     _get_current_state()  # Preserve a legacy campaign before switching.
-    save_state_to_db(SESSION_ID, saved)
     return {"state": saved, "status": "idle"}
 
 
@@ -336,13 +345,17 @@ def reset_campaign():
 
 @app.get("/api/campaign/export")
 @idle_only
-def export_campaign():
+def export_campaign(campaign_id: str, revision: int):
     """Package generated campaign assets into a single downloadable ZIP file."""
     import zipfile
     import io
     from fastapi.responses import StreamingResponse
     
-    state = _get_current_state()
+    if not campaign_id:
+        raise HTTPException(422, "Campaign ID required.")
+    state = _get_current_state(campaign_id, revision)
+    from services.readiness import refresh_readiness
+    refresh_readiness(state)
     report = state.get("review_report") or {}
     if (_RUNNING_THREAD and _RUNNING_THREAD.is_alive()) or report.get("ready_for_export") is not True:
         raise HTTPException(status_code=409, detail="Resolve campaign review flags before exporting.")
@@ -438,20 +451,20 @@ def get_asset(path: str, range: Optional[str] = Header(None)):
     return FileResponse(full_path, media_type=media_type)
 
 @app.get("/api/campaign/logs/trace")
-def get_execution_trace():
-    return _get_current_state()["execution_logs"]
+def get_execution_trace(campaign_id: Optional[str] = None):
+    return _get_current_state(campaign_id)["execution_logs"]
 
 
 @app.get("/api/campaign/spend-log")
-def get_spend_log():
+def get_spend_log(campaign_id: Optional[str] = None):
     return [{"Date": row["date"], "Agent": row["agent"], "Tool / API": row["tool"],
              "Cost (₹)": row["cost"], "Running Total (₹)": row["running_total"]}
-            for row in _get_current_state()["spend_log"]]
+            for row in _get_current_state(campaign_id)["spend_log"]]
 
 
 @app.get("/api/campaign/readme")
-def get_readme():
-    state = _get_current_state()
+def get_readme(campaign_id: Optional[str] = None):
+    state = _get_current_state(campaign_id)
     if state.get("campaign_id"):
         path = state["config"]["paths"].get("readme", "outputs/README.md")
         if os.path.isfile(path):
@@ -472,8 +485,8 @@ def save_campaign_config(config: Dict[str, Any]):
     return {"status": "success"}
 
 
-class StudioEdit(BaseModel):
-    campaign_id: str
+class StudioEdit(CampaignVersion):
+    manual_review: bool = False
     version: str
     action: str
     layout: str
@@ -494,7 +507,7 @@ def edit_post(day: int, change: StudioEdit):
     from agents.review_packaging_agent import run_review_packaging_agent
     from services.studio import candidate
 
-    state = _get_current_state()
+    state = _get_current_state(change.campaign_id, change.revision)
     post = next((p for p in state.get("posts") or [] if p["day"] == day), None)
     if (not post or change.campaign_id != state.get("campaign_id")
             or change.version != post["image_file_path"] or not state.get("review_report")):
@@ -502,7 +515,12 @@ def edit_post(day: int, change: StudioEdit):
     if change.action not in ("preview", "save", "regenerate", "approve", "unapprove"):
         raise HTTPException(422, "Unknown action.")
     if change.action in ("approve", "unapprove"):
-        post["approved"] = change.action == "approve"
+        approving = change.action == "approve"
+        issue = post.get("review_issue", "")
+        if approving and issue and not change.manual_review:
+            raise HTTPException(409, "Confirm manual review of the poster first.")
+        post["approved"] = approving
+        post["accepted_issue"] = issue if approving else ""
     else:
         if change.layout not in LAYOUTS or not all(
                 value.strip() for value in (change.headline, change.cta, change.caption)):
@@ -520,7 +538,7 @@ def edit_post(day: int, change: StudioEdit):
             raise HTTPException(422, "Could not render. Check the photo, logo or text length.") from exc
         if preview is not None:
             return Response(preview.getvalue(), media_type="image/png")
-        post.update(updated, caption=change.caption.strip())
+        post.update(updated, caption=change.caption.strip(), accepted_issue="")
         run_review_packaging_agent(state, repair=False)
     save_state_to_db(SESSION_ID, state)
     return {"state": state}

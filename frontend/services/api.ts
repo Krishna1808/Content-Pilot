@@ -1,7 +1,7 @@
 import {
   CampaignStateResponse,
   CampaignSummary,
-  BusinessDetails,
+  AgentState,
   Strategy,
   SpendLogEntry,
   ExecutionLogEntry,
@@ -9,8 +9,16 @@ import {
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+const tabKey = "content-pilot-active-campaign";
+export const selectCampaign = (id: string) => sessionStorage.setItem(tabKey, id);
+export const selectedCampaign = () => sessionStorage.getItem(tabKey);
+function scope() {
+  const id = selectedCampaign();
+  return id === null ? "" : "?campaign_id=" + encodeURIComponent(id);
+}
+
 export const getCampaignState = async (): Promise<CampaignStateResponse> => {
-  const res = await fetch(`${API_BASE_URL}/api/campaign/state`, {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/state${scope()}`, {
     cache: "no-store",
   });
   if (!res.ok) {
@@ -23,7 +31,7 @@ export const runPhase1 = async (
   prompt: string,
   brand?: Record<string, string>,
   name?: string,
-): Promise<{ status: string }> => {
+): Promise<{ status: string; campaign_id: string }> => {
   const res = await fetch(`${API_BASE_URL}/api/campaign/run-phase1`, {
     method: "POST",
     headers: {
@@ -42,8 +50,11 @@ export const runPhase1 = async (
 
 export const approvePhase2 = async (
   strategy: Strategy,
+  state: AgentState,
 ): Promise<{ status: string }> => {
   const approvalPayload = {
+    campaign_id: state.campaign_id,
+    revision: state.revision,
     objective: strategy.objective,
     content_pillars: strategy.content_pillars,
     tone: strategy.tone,
@@ -77,8 +88,9 @@ export const resetCampaign = async (): Promise<{ status: string }> => {
   return res.json();
 };
 
-export const getExportUrl = (): string => {
-  return `${API_BASE_URL}/api/campaign/export`;
+export const getExportUrl = (state: AgentState): string => {
+  const id = encodeURIComponent(state.campaign_id ?? "");
+  return `${API_BASE_URL}/api/campaign/export?campaign_id=${id}&revision=${state.revision}`;
 };
 
 export const getAssetUrl = (path: string): string => {
@@ -89,7 +101,7 @@ export const getAssetUrl = (path: string): string => {
 };
 
 export const getSpendLog = async (): Promise<SpendLogEntry[]> => {
-  const res = await fetch(`${API_BASE_URL}/api/campaign/spend-log`, {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/spend-log${scope()}`, {
     cache: "no-store",
   });
   if (!res.ok) {
@@ -106,7 +118,7 @@ export const getSpendLog = async (): Promise<SpendLogEntry[]> => {
 };
 
 export const getExecutionTrace = async (): Promise<ExecutionLogEntry[]> => {
-  const res = await fetch(`${API_BASE_URL}/api/campaign/logs/trace`, {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/logs/trace${scope()}`, {
     cache: "no-store",
   });
   if (!res.ok) {
@@ -116,7 +128,7 @@ export const getExecutionTrace = async (): Promise<ExecutionLogEntry[]> => {
 };
 
 export const getReadme = async (): Promise<string> => {
-  const res = await fetch(`${API_BASE_URL}/api/campaign/readme`, {
+  const res = await fetch(`${API_BASE_URL}/api/campaign/readme${scope()}`, {
     cache: "no-store",
   });
   if (!res.ok) {

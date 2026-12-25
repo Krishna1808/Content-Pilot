@@ -47,20 +47,22 @@ class CampaignTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "outputs"
             root.mkdir()
-            state = dict(posts=[], reels=[], review_report={"ready_for_export": False})
+            checks = [dict(item=f"Day {day} Gemini poster review", status="pass")
+                      for day in range(1, 6)]
+            state = dict(posts=[], reels=[], review_report={"ready_for_export": False, "checks": checks})
             for i in range(7):
                 path = root / str(i)
                 path.write_bytes(b"fixture")
                 group, key = ("posts", "image_file_path") if i < 5 else ("reels", "video_file_path")
-                state[group].append({key: str(path)})
+                state[group].append({key: str(path), "day": i+1, "approved": True})
             (root / "old.png").write_bytes(b"old")
             with patch.object(main, "__file__", str(root.parent / "main.py")), patch.object(
                 main, "_get_current_state", return_value=state
             ):
                 client = TestClient(main.app)
-                url = "/api/campaign/export"
+                url = "/api/campaign/export?campaign_id=sample&revision=1"
                 self.assertEqual(client.get(url).status_code, 409)
-                state["review_report"]["ready_for_export"] = True
+                state["review_report"] = {"ready_for_export": True, "checks": checks}
                 response = client.get(url)
                 self.assertEqual(response.status_code, 200)
                 with zipfile.ZipFile(io.BytesIO(response.content)) as archive:

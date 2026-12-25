@@ -2,6 +2,7 @@ from contextlib import closing
 import os
 import json
 import sqlite3
+from services.readiness import refresh_readiness
 import logging
 from typing import Dict, Any, List, Optional
 from langgraph.graph import StateGraph, END
@@ -38,6 +39,9 @@ def save_state_to_db(session_id: str, state: AgentState):
     init_db()
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
+    if state.get("campaign_id"):
+        state["revision"] = state.get("revision", 0) + 1
+        refresh_readiness(state)
     state_json = json.dumps(state)
     cursor.execute(
         "INSERT OR REPLACE INTO workflow_state (id, state_json) VALUES (?, ?)",
@@ -60,6 +64,7 @@ def list_campaigns():
         for (payload,) in rows:
             state = json.loads(payload)
             business = state["business_details"]
+            refresh_readiness(state)
             report = state.get("review_report")
             status = "Strategy" if state.get("strategy") else "Brief"
             if report:
@@ -82,7 +87,11 @@ def load_state_from_db(session_id: str) -> Optional[AgentState]:
     row = cursor.fetchone()
     conn.close()
     if row:
-        return json.loads(row[0])
+        state = json.loads(row[0])
+        if state.get("campaign_id"):
+            state.setdefault("revision", 0)
+        refresh_readiness(state)
+        return state
     return None
 
 # Node wrapper functions for LangGraph

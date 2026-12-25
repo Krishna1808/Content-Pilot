@@ -1,5 +1,6 @@
 import os
 from services.studio import inspect_posts
+from services.readiness import refresh_readiness
 from PIL import Image
 from moviepy.video.io.ffmpeg_reader import ffmpeg_parse_infos
 import csv
@@ -44,10 +45,22 @@ def run_review_packaging_agent(state: AgentState, repair=True) -> AgentState:
     # 1. Run Automated Quality Checks
     checks = []
     
-    for log in state["execution_logs"]:
+    # History is immutable. Only the latest outcome for a stage is active.
+    latest = {log["agent"]: log for log in state["execution_logs"]}
+    for log in latest.values():
+        if log["agent"] == "ImageAgent" and posts and all(
+                p.get("source_path") and os.path.isfile(p["source_path"])
+                and p.get("caption") and p.get("hashtags") for p in posts):
+            # Regenerated assets replace failed previews. Keep unrelated copy failures.
+            if all("local preview" in part or "poster rendering failed" in part
+                   for part in log["message"].split("; ")):
+                continue
         if log["status"] != "success" and log["agent"] != "ReviewPackagingAgent":
             checks.append(dict(item=log["agent"], status="flag", note=log["message"]))
     for error in state["errors"]:
+        if any(error.startswith(agent + " ") and entry["status"] == "success"
+               for agent, entry in latest.items()):
+            continue
         if not any(error.startswith(c["item"]) for c in checks):
             checks.append(dict(item="Generation error", status="flag", note=error))
 
@@ -214,7 +227,8 @@ def run_review_packaging_agent(state: AgentState, repair=True) -> AgentState:
     state["execution_logs"].append({
         "agent": "ReviewPackagingAgent",
         "status": "success" if state["review_report"]["ready_for_export"] else "failed",
-        "message": "Ready for export." if state["review_report"]["ready_for_export"] else "Review required. ZIP export blocked."
+        "message": "Validation complete. Check post approvals." if state["review_report"]["ready_for_export"] else "Review required. ZIP export blocked."
     })
     
+    refresh_readiness(state)
     return state

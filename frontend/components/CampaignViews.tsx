@@ -128,7 +128,7 @@ const downloadCampaignZip = async (
   if (!state.review_report?.ready_for_export) return;
   setProgress("Preparing ZIP…");
   try {
-    const response = await fetch(getExportUrl(), { cache: "no-store" });
+    const response = await fetch(getExportUrl(state), { cache: "no-store" });
     if (!response.ok)
       throw new Error(
         "Campaign export unavailable. Check review flags and media files.",
@@ -1071,11 +1071,11 @@ export const AssetGalleryView: React.FC<{
       <div className="columns-1 md:columns-2 gap-6 space-y-6">
         {/* Posts */}
         {showPosts &&
-          posts.map((post, idx) => {
+          posts.map((post) => {
             const imgUrl = `${getAssetUrl(post.image_file_path)}?t=${sessionBuster}`;
             return (
               <div
-                key={`post-${idx}`}
+                key={post.image_file_path}
                 className="break-inside-avoid p-5 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm hover:border-[var(--accent)]/30 transition-all duration-300 mb-6"
               >
                 <div className="relative aspect-[4/5] rounded-xl overflow-hidden bg-[var(--canvas)] border border-[var(--muted)]/10 shadow-inner">
@@ -1252,7 +1252,8 @@ export const SpendHistoryView: React.FC<{
                       : "bg-rose-50 text-[#DC2626] border-rose-200"
                   }`}
                 >
-                  {reports.ready_for_export ? "Passed Audit" : "Flagged"}
+                  {{ verified: "Approved for export", manual: "Manual review required",
+                pending: "Awaiting approval", failed: "Validation failed" }[reports.status]}
                 </span>
               </div>
 
