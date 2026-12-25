@@ -1,6 +1,7 @@
+import Image from "next/image";
 import { CreativeStudio } from "./CreativeStudio";
 import { Home, templates } from "./Workspace";
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { getExportUrl } from "../services/api";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -14,33 +15,16 @@ import {
   RotateCcw,
   AlertTriangle,
   Coffee,
-  ArrowRight,
-  Eye,
   Download,
-  Calendar,
-  Layers,
-  ChevronDown,
-  Activity,
-  Sliders,
-  TrendingUp,
-  Cpu,
   Search,
-  CheckSquare,
-  ShieldCheck,
-  ToggleLeft,
   MapPin,
   Target,
   Smile,
-  Archive,
   X,
 } from "lucide-react";
 import {
   AgentState,
-  BusinessDetails,
   Strategy,
-  CalendarDay,
-  PostAsset,
-  ReelAsset,
   SpendLogEntry,
 } from "../services/types";
 import { getAssetUrl } from "../services/api";
@@ -458,7 +442,7 @@ export const GenerateCampaignView: React.FC<{
                     <span>Static Value Proposition (USP)</span>
                   </div>
                   <p className="text-[var(--muted)] font-medium pl-6 italic">
-                    "{state.business_details.usp}"
+                    &ldquo;{state.business_details.usp}&rdquo;
                   </p>
                 </div>
 
@@ -845,7 +829,7 @@ export const StrategyGateView: React.FC<{
 export const ContentCalendarView: React.FC<{
   state: AgentState;
   onNavigate: (tab: string) => void;
-}> = ({ state, onNavigate }) => {
+}> = ({ state }) => {
   const days = state.content_plan?.days || [];
   const posts = state.posts || [];
   const reels = state.reels || [];
@@ -893,7 +877,7 @@ export const ContentCalendarView: React.FC<{
               <div className="md:col-span-2 flex flex-col justify-center">
                 {post ? (
                   <div className="relative aspect-[4/5] rounded-2xl overflow-hidden bg-[var(--canvas)] border border-[var(--muted)]/10 shadow-md w-full">
-                    <img
+                    <Image unoptimized width={1080} height={1350}
                       src={`${getAssetUrl(post.image_file_path)}?t=${sessionBuster}`}
                       alt={`Day ${day.day} post`}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-103"
@@ -968,7 +952,7 @@ export const ContentCalendarView: React.FC<{
                         Generated Reel Script & Plan
                       </span>
                       <p className="text-xs text-[var(--ink)] leading-relaxed font-medium whitespace-pre-wrap italic">
-                        "{reel.script}"
+                        &ldquo;{reel.script}&rdquo;
                       </p>
                       {reel.voiceover_text && (
                         <div className="border-t border-[var(--accent)]/15 pt-2 mt-2">
@@ -988,7 +972,7 @@ export const ContentCalendarView: React.FC<{
                       CTA Target:{" "}
                     </span>
                     <span className="text-[var(--muted)] italic">
-                      "{day.cta}"
+                      &ldquo;{day.cta}&rdquo;
                     </span>
                   </div>
                 </div>
@@ -1079,7 +1063,7 @@ export const AssetGalleryView: React.FC<{
                 className="break-inside-avoid p-5 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm hover:border-[var(--accent)]/30 transition-all duration-300 mb-6"
               >
                 <div className="relative aspect-[4/5] rounded-xl overflow-hidden bg-[var(--canvas)] border border-[var(--muted)]/10 shadow-inner">
-                  <img
+                  <Image unoptimized width={1080} height={1350}
                     src={imgUrl}
                     alt="Post"
                     className="w-full h-full object-cover"
@@ -1162,8 +1146,7 @@ export const ReelGalleryView = AssetGalleryView;
 export const SpendHistoryView: React.FC<{
   state: AgentState;
   spendLogs: SpendLogEntry[];
-  readme: string;
-}> = ({ state, spendLogs, readme }) => {
+}> = ({ state, spendLogs }) => {
   const [search, setSearch] = useState<string>("");
   const [zipProgress, setZipProgress] = useState<string | null>(null);
   const totalCost = spendLogs.reduce(
@@ -1388,8 +1371,8 @@ export const SpendHistoryView: React.FC<{
    7. STUDIO SETTINGS (SettingsView)
    ========================================== */
 export const SettingsView: React.FC<{
-  config: Record<string, any>;
-  onSave: (config: Record<string, any>) => void;
+  config: AgentState["config"];
+  onSave: (config: AgentState["config"]) => void;
 }> = ({ config, onSave }) => {
   const [useCache, setUseCache] = useState(config.settings?.use_cache ?? true);
   const [delaySec, setDelaySec] = useState(

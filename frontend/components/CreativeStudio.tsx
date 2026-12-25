@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { API_BASE_URL, getAssetUrl } from "../services/api";
 import type { AgentState, PostAsset } from "../services/types";
@@ -19,6 +20,10 @@ export function CreativeStudio({state, post, onChange}: Props) {
     caption: post.caption,
   };
   const [form, setForm] = useState(initial);
+  const [discard, setDiscard] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
+  const history = post.history ?? [];
+  const previous = selected === null ? undefined : history[selected];
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -50,6 +55,22 @@ export function CreativeStudio({state, post, onChange}: Props) {
     return ()=>{clearTimeout(timer);abort.abort();if(url)URL.revokeObjectURL(url);};
   },[payload,endpoint,open,busy,designChanged]);
 
+  useEffect(() => {
+    if (!open || (!dirty && !busy)) return;
+    function guard(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [open, dirty, busy]);
+
+  function closeEditor() {
+    if (busy) return;
+    if (dirty) setDiscard(true);
+    else dialog.current?.close();
+  }
+
   async function act(action:string) {
     const manual = action === "approve" && !!post.review_issue;
     if (manual && !window.confirm(post.review_issue + "\n\nHave you checked this poster yourself and approved it for export?")) return;
@@ -67,7 +88,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
         return;
       }
       const res=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...JSON.parse(payload),action,manual_review:manual})});
+        body:JSON.stringify({...JSON.parse(payload),action,manual_review:manual,history_index:selected})});
       const result=await res.json();
       if(!res.ok) throw Error(typeof result.detail==="string"?result.detail:"Please check the fields.");
       onChange(result.state);
@@ -81,22 +102,50 @@ export function CreativeStudio({state, post, onChange}: Props) {
     {!review && post.review_issue && <p className="text-xs">{post.review_issue}</p>}
     {review && <p className="text-xs leading-relaxed"><strong>{review.item.includes("Groq") ? "Groq" : "Gemini"} · {review.status}</strong> {review.note}</p>}
     <div className="flex flex-wrap gap-2">
-      <button disabled={!!busy} className={primary} onClick={()=>{setForm(initial);setError("");setPreview("");setOpen(true);dialog.current?.showModal();}}><SlidersHorizontal size={14}/>Edit post</button>
+      <button disabled={!!busy} className={primary} onClick={()=>{setForm(initial);setSelected(null);setDiscard(false);setError("");setPreview("");setOpen(true);dialog.current?.showModal();}}><SlidersHorizontal size={14}/>Edit post</button>
       <button disabled={!!busy} className={button} onClick={()=>act(post.approved?"unapprove":"approve")}>{post.approved?"Undo approval":post.review_issue?"Approve manually":"Approve"}</button>
       <button disabled={!!busy} className={button} onClick={()=>act("download")}><Download size={14}/>PNG</button>
     </div>
     {!open && error && <p role="alert">{error}</p>}
-    <dialog ref={dialog} onClose={()=>setOpen(false)} onCancel={e=>{if(busy)e.preventDefault();}}
-      className="m-auto w-[94vw] max-w-4xl rounded-3xl bg-[var(--panel)] text-[var(--ink)] backdrop:bg-black/50">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-current/10">
+    <dialog ref={dialog} aria-label={"Creative Studio day " + post.day}
+      onClose={()=>setOpen(false)} onCancel={e=>{e.preventDefault();closeEditor();}}
+      className="post-editor m-auto w-[94vw] max-w-4xl rounded-3xl bg-[var(--panel)] text-[var(--ink)] backdrop:bg-black/50">
+      <div className="sticky top-0 z-10 bg-[var(--panel)] flex items-center justify-between px-4 md:px-6 py-3 border-b border-current/10">
         <h2 className="text-xl font-bold">Creative Studio · Day {post.day}</h2>
-        <button aria-label="Close editor" disabled={!!busy} onClick={()=>dialog.current?.close()}><X/></button>
+        <button aria-label="Close editor" disabled={!!busy} onClick={closeEditor}><X/></button>
       </div>
+      {discard ? <div role="alert" className="p-6 space-y-4">
+        <h3 className="font-bold">Discard unsaved edits?</h3>
+        <p>Your last saved version will stay in the campaign.</p>
+        <div className="flex flex-wrap gap-3">
+          <button className={primary} onClick={()=>setDiscard(false)}>Keep editing</button>
+          <button className={button} onClick={()=>dialog.current?.close()}>Discard edits</button>
+        </div>
+      </div> : <>
+      {history.length > 0 && <div className="px-4 py-3 flex flex-wrap gap-2 items-center text-sm">
+        <label className="font-semibold" htmlFor={"history-"+post.day}>Version history</label>
+        <select id={"history-"+post.day} disabled={!!busy || dirty} value={selected ?? ""}
+          className="min-w-0 max-w-full rounded-lg border border-current/20 p-2"
+          onChange={e=>{setError("");setSelected(e.target.value==="" ? null : Number(e.target.value));}}>
+          <option value="">Current · v{history.length + 1}</option>
+          {history.map((v,i)=><option key={i} value={i}>v{i+1} · {new Date(v.archived_at).toLocaleString()}</option>).reverse()}
+        </select>
+        {dirty && <small>Save or reset edits to browse history.</small>}
+      </div>}
       <div className="grid md:grid-cols-2">
         <div className="bg-[var(--canvas)] p-6 grid place-items-center">
-          <img className="w-full max-w-80 rounded-xl shadow-lg" alt="Poster preview" src={designChanged && preview || photo}/>
+          <Image unoptimized width={1080} height={1350} className="w-full max-w-80 rounded-xl shadow-lg" alt="Poster preview" src={previous ? getAssetUrl(previous.image_file_path) : designChanged && preview || photo}/>
         </div>
-        <fieldset disabled={!!busy} className="p-6 grid gap-4 text-xs font-semibold">
+        {previous ? <div className="p-5 space-y-4 text-sm">
+          <h3 className="font-bold">Saved version {(selected ?? 0)+1}</h3>
+          <p className="whitespace-pre-wrap break-words">{previous.caption}</p>
+          <p>Restoring saves a new version, clears approval and reruns review. Your current version stays in history.</p>
+          <p role="status">{busy ? "Restoring and reviewing…" : error}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={primary} disabled={!!busy} onClick={()=>act("restore")}>Restore this version</button>
+            <button className={button} disabled={!!busy} onClick={()=>setSelected(null)}>Back to current</button>
+          </div>
+        </div> : <fieldset disabled={!!busy} className="p-6 grid gap-4 text-xs font-semibold">
           <div className="grid grid-cols-3 gap-2">
             {["cover","split","arch","frame","banner","circle"].map(layout=>
               <button key={layout} aria-pressed={form.layout===layout} className={(form.layout===layout?primary:button)+" capitalize"} onClick={()=>setForm({...form,layout})}>{layout}</button>)}
@@ -111,11 +160,13 @@ export function CreativeStudio({state, post, onChange}: Props) {
           </div>
           <p role="status">{busy?"Rendering and reviewing…":error || "Caption edits keep the photo and its visual review. Saving clears approval. Regenerating uses image credits."}</p>
           <div className="flex flex-wrap gap-2">
+            {dirty && <button className={button} onClick={()=>{setForm(initial);setPreview("");setError("");}}>Reset edits</button>}
             <button className={primary} disabled={!dirty} onClick={()=>act("save")}>Save edits</button>
             <button className={button} onClick={()=>act("regenerate")}>Regenerate photo & save</button>
           </div>
-        </fieldset>
+        </fieldset>}
       </div>
+      </>}
     </dialog>
   </>;
 }

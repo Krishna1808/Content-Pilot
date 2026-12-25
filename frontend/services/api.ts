@@ -120,10 +120,10 @@ export const getSpendLog = async (): Promise<SpendLogEntry[]> => {
     throw new Error("Failed to fetch spend logs");
   }
   const rawLogs = await res.json();
-  return rawLogs.map((log: any) => ({
-    date: log["Date"] || log["date"] || "",
-    agent: log["Agent"] || log["agent"] || "",
-    tool: log["Tool / API"] || log["tool"] || "",
+  return rawLogs.map((log: Record<string, string | number>) => ({
+    date: String(log["Date"] || log["date"] || ""),
+    agent: String(log["Agent"] || log["agent"] || ""),
+    tool: String(log["Tool / API"] || log["tool"] || ""),
     cost: log["Cost (\u20b9)"] || log["cost"] || 0.0,
     running_total: log["Running Total (\u20b9)"] || log["running_total"] || 0.0,
   }));

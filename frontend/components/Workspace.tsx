@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { History } from "lucide-react";
 import { Palette } from "lucide-react";
 import { useState, useEffect, useRef, type ReactNode } from "react";
@@ -80,7 +81,6 @@ export function Workspace({
   tab,
   go,
   online,
-  state,
   children,
 }: Props & {
   brandName?: string;
@@ -99,10 +99,8 @@ export function Workspace({
     mq.addEventListener("change", reset);
     return () => mq.removeEventListener("change", reset);
   }, []);
-  const [dark, setDark] = useState(false);
-  useEffect(() => {
-    setDark(localStorage.getItem("pilot-theme") === "dark");
-  }, []);
+  const [dark, setDark] = useState(() =>
+    typeof window !== "undefined" && localStorage.getItem("pilot-theme") === "dark");
   return (
     <div
       className={"pilot " + (dark ? "night " : "") + (toggle ? "toggle" : "")}
@@ -281,7 +279,7 @@ export function Home({
           <div className="tiles">
             {s.posts.slice(0, 3).map((post) => (
               <button key={post.day} onClick={() => go("posts")}>
-                <img
+                <Image unoptimized width={1080} height={1350}
                   alt={post.caption}
                   src={getAssetUrl(post.image_file_path)}
                 />

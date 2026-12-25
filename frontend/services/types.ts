@@ -83,6 +83,7 @@ export interface ContentPlan {
 }
 
 export interface PostAsset {
+  history?: { image_file_path: string; caption: string; archived_at: string }[];
   approved?: boolean;
   review_issue?: string;
   creative_brief?: {headline:string; cta:string; layout:string; typography:string; color?:string; accent?:string};
@@ -160,7 +161,9 @@ export interface AgentState {
   campaign_id?: string;
   campaign_name?: string;
   business_details: BusinessDetails;
-  config: Record<string, any>;
+  config: Record<string, unknown> & {
+    settings?: { use_cache?: boolean; gemini_delay_sec?: number; llm_model?: string; llm_fallback_model?: string };
+  };
   trend_research: TrendResearch | null;
   source_pack: SourcePack | null;
   business_analysis: BusinessAnalysis | null;

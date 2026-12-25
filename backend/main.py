@@ -401,7 +401,10 @@ def export_campaign(campaign_id: str, revision: int):
                 archive.write(asset, asset.relative_to(root))
         for key in ("business_details", "strategy", "content_plan", "posts", "reels",
                     "source_pack", "business_analysis", "review_report", "execution_logs"):
-            archive.writestr(f"{key}.json", json.dumps(state.get(key), indent=2, ensure_ascii=False))
+            value = state.get(key)
+            if key == "posts":
+                value = [{k: v for k, v in post.items() if k != "history"} for post in value]
+            archive.writestr(f"{key}.json", json.dumps(value, indent=2, ensure_ascii=False))
 
     zip_buffer.seek(0)
     
@@ -508,6 +511,7 @@ def save_campaign_config(config: Dict[str, Any]):
 
 
 class StudioEdit(CampaignVersion):
+    history_index: Optional[int] = Field(default=None, ge=0)
     manual_review: bool = False
     version: str
     action: str
@@ -534,9 +538,26 @@ def edit_post(day: int, change: StudioEdit):
     if (state.get("resume_stage") or not post or change.campaign_id != state.get("campaign_id")
             or change.version != post["image_file_path"] or not state.get("review_report")):
         raise HTTPException(409, "Campaign changed or still rendering. Refresh before editing.")
-    if change.action not in ("preview", "save", "regenerate", "approve", "unapprove"):
+    if change.action not in ("preview", "save", "regenerate", "approve", "unapprove", "restore"):
         raise HTTPException(422, "Unknown action.")
-    if change.action in ("approve", "unapprove"):
+    history = post.get("history", [])
+    if change.action in ("save", "regenerate", "restore"):
+        snapshot = {k: v for k, v in post.items() if k not in
+                    ("history", "approved", "accepted_issue", "review_issue")}
+        snapshot["archived_at"] = datetime.now(timezone.utc).isoformat()
+    if change.action == "restore":
+        index = change.history_index
+        if index is None or index >= len(history):
+            raise HTTPException(404, "Saved version not found.")
+        restored = history[index]
+        if not os.path.isfile(restored["image_file_path"]) or (
+                "source_path" in restored and not os.path.isfile(restored.get("source_path") or "")):
+            raise HTTPException(409, "Version files unavailable. Current post kept.")
+        caption_only = restored["image_file_path"] == post["image_file_path"]
+        post.clear()
+        post.update(restored)
+        post.pop("archived_at", None)
+    elif change.action in ("approve", "unapprove"):
         approving = change.action == "approve"
         issue = post.get("review_issue", "")
         if approving and issue and not change.manual_review:
@@ -573,6 +594,8 @@ def edit_post(day: int, change: StudioEdit):
         if preview is not None:
             return Response(preview.getvalue(), media_type="image/png")
         post.update(updated, caption=change.caption.strip(), accepted_issue="")
+    if change.action in ("save", "regenerate", "restore"):
+        post.update(history=[*history, snapshot], approved=False, accepted_issue="")
         tracked(state, run_review_packaging_agent, state, repair=False,
                 visual_days=set() if caption_only else {day})
     save_state_to_db(SESSION_ID, state)

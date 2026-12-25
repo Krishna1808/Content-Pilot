@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { useState } from "react";
 import { Plus, ArrowRight } from "lucide-react";
 
@@ -125,7 +126,7 @@ export function BrandKit({
           ))}
         </div>
         <div className="identity" style={{ borderTopColor: draft.color }}>
-          {draft.logo && <img src={draft.logo} alt="Logo preview" />}
+          {draft.logo && <Image unoptimized width={80} height={80} src={draft.logo} alt="Logo preview" />}
           <h2>{draft.name || "Your brand"}</h2>
           <p>
             {draft.category || "Industry"} · {draft.location || "Market"}

@@ -129,3 +129,43 @@ class CampaignSafetyTests(unittest.TestCase):
             result["unsupported_claims_flagged"] = ["invented discount"]
             run_review_packaging_agent(s)
             self.assertFalse(s["review_report"]["ready_for_export"])
+
+    def test_history_roundtrip(self):
+        from zipfile import ZipFile
+        from io import BytesIO
+        state = db.load_state_from_db("campaign:alpha")
+        first = state["posts"][0]
+        original = first["caption"]
+        first.update(creative_brief=dict(layout="cover", headline="Morning", cta="Visit",
+                                         typography="Editorial", framing="center"))
+        db.save_state_to_db(main.SESSION_ID, state)
+        body = dict(campaign_id="alpha", revision=state["revision"], version=first["image_file_path"],
+                    layout="frame", headline="New headline", cta="Visit", typography="Modern",
+                    color="#123456", accent="#eeeeee", caption="A new caption with enough text for a demo post.")
+        def send(action, **extra):
+            return self.a.post("/api/campaign/posts/1/studio", json={**body, "action":action, **extra})
+        with patch("agents.review_packaging_agent.run_review_packaging_agent") as review:
+            saved = send("save").json()["state"]
+            new = saved["posts"][0]
+            self.assertNotEqual(new["image_file_path"], first["image_file_path"])
+            self.assertEqual(new["history"][0]["caption"], original)
+            self.assertEqual(send("restore", history_index=0).status_code,409)
+            body.update(revision=saved["revision"],version=new["image_file_path"])
+            self.assertEqual(send("restore", history_index=3).status_code,404)
+            restored = send("restore", history_index=0).json()["state"]
+            post = restored["posts"][0]
+            self.assertEqual(post["caption"], original)
+            self.assertEqual(post["image_file_path"],first["image_file_path"])
+            self.assertFalse(post["approved"])
+            self.assertEqual(len(post["history"]),2)
+            self.assertNotIn("history",post["history"][1])
+            self.assertEqual(post["history"][1]["caption"],new["caption"])
+            self.assertEqual(review.call_args.kwargs["visual_days"],{1})
+            body.update(revision=restored["revision"],version=post["image_file_path"])
+            approved = send("approve").json()["state"]
+            response=self.a.get("/api/campaign/export?campaign_id=alpha&revision="+str(approved["revision"]))
+            with ZipFile(BytesIO(response.content)) as z:
+                self.assertNotIn("history",json.loads(z.read("posts.json"))[0])
+            body.update(revision=approved["revision"])
+            Path(new["image_file_path"]).unlink()
+            self.assertEqual(send("restore",history_index=1).status_code,409)

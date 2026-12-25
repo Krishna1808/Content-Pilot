@@ -683,3 +683,28 @@ footer p {
     display: none;
   }
 }
+
+.post-editor {
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color-scheme: light;
+}
+.night .post-editor { color-scheme: dark; }
+.post-editor fieldset, .post-editor label, .post-editor textarea { min-width: 0; }
+.post-editor textarea { width: 100%; }
+.post-editor button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .notice { flex-wrap: wrap; overflow-wrap: anywhere; }
+  .pilot .notice button, .post-editor button, .post-editor select {
+    min-height: 44px;
+  }
+  .post-editor button[aria-label="Close editor"] { min-width: 44px; display: grid; place-items: center; }
+  .post-editor img { max-height: 32dvh; width: auto; object-fit: contain; }
+  .post-editor .p-6 { padding: 14px; }
+  .post-editor textarea, .post-editor select, .kit input, .kit textarea { font-size: 16px; }
+  .post-editor textarea { min-height: 46px; }
+  .post-editor input[type=color] { height: 36px; width: 54px; }
+  .library .record > * { overflow-wrap: anywhere; min-width: 0; }
+  .view fieldset { min-inline-size: 0; }
+}

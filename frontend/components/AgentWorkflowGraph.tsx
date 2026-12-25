@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   Clock,
   Terminal,
@@ -29,7 +29,7 @@ interface WorkflowNode {
   id: string;
   name: string;
   description: string;
-  icon: React.ComponentType<any>;
+  icon: import("lucide-react").LucideIcon;
   matchingAgents: string[];
   duration: string;
   expectedOutput: string;
@@ -332,7 +332,7 @@ export const AgentWorkflowGraph: React.FC<AgentWorkflowGraphProps> = ({
                   Prompt Specifications
                 </span>
                 <p className="text-[var(--muted)] italic">
-                  "{selectedNode.promptsSummary}"
+                  &ldquo;{selectedNode.promptsSummary}&rdquo;
                 </p>
               </div>
               <div className="space-y-0.5">

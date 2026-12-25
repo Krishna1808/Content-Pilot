@@ -12,10 +12,8 @@ import {
   approvePhase2,
   selectCampaign,
   selectedCampaign,
-  getSpendLog,
-  getReadme,
 } from "../services/api";
-import { AgentState, Strategy, SpendLogEntry } from "../services/types";
+import { AgentState, Strategy } from "../services/types";
 import { AgentWorkflowGraph } from "../components/AgentWorkflowGraph";
 import {
   DashboardView,
@@ -27,14 +25,16 @@ import {
   ArchivedCampaign,
 } from "../components/CampaignViews";
 export default function WorkspacePage() {
-  const [profiles, setProfiles] = useState<Profiles>({
-    items: [],
-    selected: "",
+  const [profiles, setProfiles] = useState<Profiles>(() => {
+    try {
+      const raw = typeof window !== "undefined" && localStorage.getItem(storageKey);
+      const parsed = raw && JSON.parse(raw);
+      if (Array.isArray(parsed?.items)) return parsed;
+    } catch {
+      console.warn("Could not read saved brand profiles.");
+    }
+    return {items: [], selected: ""};
   });
-  useEffect(() => {
-    const stored = localStorage.getItem(storageKey);
-    if (stored) setProfiles(JSON.parse(stored));
-  }, []);
   function saveProfiles(next: Profiles) {
     localStorage.setItem(storageKey, JSON.stringify(next));
     setProfiles(next);
@@ -46,8 +46,6 @@ export default function WorkspacePage() {
     "idle",
   );
   const [state, setState] = useState<AgentState | null>(null);
-  const [spendLogs, setSpendLogs] = useState<SpendLogEntry[]>([]);
-  const [readme, setReadme] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [archivedCampaigns, setArchivedCampaigns] = useState<
@@ -71,29 +69,21 @@ export default function WorkspacePage() {
   }, [campaignStatus, state]);
 
   // Sync state helper
-  const syncState = async () => {
+  const syncState = React.useCallback(async () => {
     try {
       const id = selectedCampaign();
       const data = await getCampaignState();
+      if (document.querySelector("dialog[open]")) return;
       if (id !== selectedCampaign() || (data.state.campaign_id ?? "") !== id) return;
       setState(previous => previous?.campaign_id === data.state.campaign_id &&
         (previous?.revision ?? 0) > (data.state.revision ?? 0) ? previous : data.state);
       setCampaignStatus(data.status);
 
-      if (data.state.posts && spendLogs.length === 0) {
-        const [logsData, readmeData] = await Promise.all([
-          getSpendLog(),
-          getReadme(),
-        ]);
-        if (id !== selectedCampaign()) return;
-        setSpendLogs(logsData);
-        setReadme(readmeData);
-      }
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setError(err.message || "Failed to load campaign data.");
+      setError(err instanceof Error ? err.message : "Failed to load campaign data.");
     }
-  };
+  }, []);
 
   // Initial load
   useEffect(() => {
@@ -105,13 +95,6 @@ export default function WorkspacePage() {
         setState(stateData.state);
         setCampaignStatus(stateData.status);
 
-        const [logsData, readmeData] = await Promise.all([
-          getSpendLog().catch(() => []),
-          getReadme().catch(() => ""),
-        ]);
-        setSpendLogs(logsData);
-        setReadme(readmeData);
-
         const stored = localStorage.getItem("brew_bloom_campaign_history");
         if (stored)
           setArchivedCampaigns(
@@ -119,9 +102,9 @@ export default function WorkspacePage() {
               (a: ArchivedCampaign) => !/^arch-[123]$/.test(a.id),
             ),
           );
-      } catch (err: any) {
+      } catch (err) {
         console.warn("Workspace unavailable", err);
-        setError(err.message || "Failed to load dashboard workspace.");
+        setError(err instanceof Error ? err.message : "Failed to load dashboard workspace.");
       } finally {
         setLoading(false);
       }
@@ -142,7 +125,7 @@ export default function WorkspacePage() {
     return () => {
       if (intervalId) clearInterval(intervalId);
     };
-  }, [campaignStatus, spendLogs]);
+  }, [campaignStatus, syncState]);
 
   const handleRunPhase1 = async (
     prompt: string,
@@ -152,8 +135,6 @@ export default function WorkspacePage() {
   ) => {
     try {
       setError(null);
-      setSpendLogs([]);
-      setReadme("");
       setCampaignStatus("running");
       setActiveTab("workflow");
       const created = await runPhase1(
@@ -176,10 +157,10 @@ export default function WorkspacePage() {
       selectCampaign(created.campaign_id);
       sessionStorage.removeItem(draftKey);
       await syncState();
-    } catch (err: any) {
+    } catch (err) {
       setCampaignStatus("idle");
       setActiveTab("generate");
-      setError(err.message || "Failed to initialize Phase 1.");
+      setError(err instanceof Error ? err.message : "Failed to initialize Phase 1.");
     }
   };
 
@@ -191,9 +172,9 @@ export default function WorkspacePage() {
       if (!state?.campaign_id) throw new Error("Select a campaign first.");
       await approvePhase2(editedStrategy, state);
       await syncState();
-    } catch (err: any) {
+    } catch (err) {
       setCampaignStatus("idle");
-      setError(err.message || "Failed to approve strategy & compile assets.");
+      setError(err instanceof Error ? err.message : "Failed to approve strategy & compile assets.");
     }
   };
 
@@ -220,8 +201,6 @@ export default function WorkspacePage() {
       selectCampaign(response.state.campaign_id ?? "");
       setState(response.state);
       setCampaignStatus(response.status);
-      setSpendLogs(response.state.spend_log);
-      setReadme("");
       setShowCompletionNotification(false);
       setActiveTab(id ? "dashboard" : "generate");
     } catch (err) {
@@ -369,8 +348,7 @@ export default function WorkspacePage() {
         {activeTab === "spend" && (
           <SpendHistoryView
             state={data}
-            spendLogs={data.spend_log ?? spendLogs}
-            readme={readme}
+            spendLogs={data.spend_log}
           />
         )}
       </section>
