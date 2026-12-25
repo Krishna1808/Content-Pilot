@@ -1,4 +1,4 @@
-"""Optional visual review. Gemini by default, Groq Vision when selected."""
+"""Optional visual review. Split five campaign posters between Gemini (3) and Groq (2)."""
 import base64
 import io
 import json
@@ -24,10 +24,30 @@ def skipped(reason):
 
 
 def review_posters(posts, provider=None):
-    if (provider or os.getenv("VISION_PROVIDER", "gemini")).lower() == "groq":
+    mode = (provider or os.getenv("VISION_PROVIDER") or "split").strip().lower()
+    if mode == "groq":
         return [check for offset in range(0, len(posts), 3)
                 for check in groq_batch(posts[offset:offset+3])]
-    return gemini_batch(posts)
+    if mode == "gemini":
+        return gemini_batch(posts)
+
+    # Use campaign positions even when only a subset needs rechecking.
+    groups = {"gemini": [], "groq": []}
+    for index, post in enumerate(posts):
+        reviewer = post.get("vision_reviewer", "gemini" if index < 3 else "groq")
+        groups[reviewer].append(post)
+
+    results = {}
+    for name, batch in groups.items():
+        if not batch:
+            continue
+        checks = review_posters(batch, name)
+        # Gemini reports a single skipped check for an unavailable batch.
+        if len(checks) == 1 and checks[0].get("day") is None:
+            checks = [dict(checks[0], day=p["day"],
+                           item=f"Day {p['day']} Gemini poster review") for p in batch]
+        results.update({check["day"]: check for check in checks})
+    return [results[p["day"]] for p in posts]
 
 
 def gemini_batch(posts):

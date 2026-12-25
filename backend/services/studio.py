@@ -32,6 +32,8 @@ def candidate(state, post, brief, regenerate=False, issue=None, preview=None):
 
 
 def inspect_posts(state, posts, repair):
+    for index, post in enumerate(sorted(state["posts"], key=lambda p: p["day"])):
+        post["vision_reviewer"] = "gemini" if index < 3 else "groq"
     checks = review_posters(posts)
     if not repair:
         return checks

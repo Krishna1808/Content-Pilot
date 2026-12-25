@@ -56,3 +56,29 @@ class VisualReviewTests(unittest.TestCase):
         self.assertEqual([c["status"] for c in results], ["pass"]*3 + ["skipped"]*2)
         self.assertEqual(send.call_count, 2)
         self.assertNotIn("private", str(send.call_args.kwargs["json"]))
+
+    def test_split_and_recheck(self, send):
+        from services.studio import inspect_posts
+        posts = [dict(self.posts[0], day=i) for i in (1, 3, 4, 6, 7)]
+        state = dict(posts=posts)
+        def passed(batch):
+            return [dict(day=p["day"], status="pass") for p in batch]
+        with patch.dict("os.environ", VISION_PROVIDER="split"), patch(
+                "services.visual_review.gemini_batch", side_effect=passed) as gemini, patch(
+                "services.visual_review.groq_batch", side_effect=passed) as groq:
+            checks = inspect_posts(state, posts, False)
+            gemini.assert_called_once_with(posts[:3])
+            groq.assert_called_once_with(posts[3:])
+            self.assertEqual([c["day"] for c in checks], [1, 3, 4, 6, 7])
+            review_posters([posts[4].copy()])
+            groq.assert_called_with([posts[4]])
+            gemini.assert_called_once()
+
+    def test_failed_batch_stays_with_assigned_reviewer(self, send):
+        posts = [dict(self.posts[0], day=i) for i in range(1,6)]
+        with patch.dict("os.environ", GEMINI_API_KEY="", GROQ_VISION_API_KEY=""):
+            checks = review_posters(posts, "split")
+        self.assertEqual([c["day"] for c in checks], list(range(1,6)))
+        self.assertTrue(all(c["status"] == "skipped" for c in checks))
+        self.assertEqual(sum("Groq" in c["item"] for c in checks), 2)
+        send.assert_not_called()
