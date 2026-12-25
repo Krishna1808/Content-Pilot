@@ -43,8 +43,12 @@ def run_content_writer_agent(state: AgentState) -> AgentState:
             if len(items) != len(expected) or {item["day"] for item in items} != expected:
                 raise ValueError(f"Incomplete {group} for this calendar")
         for post in creative["posts"]:
-            if not isinstance(post.get("caption"), str) or not isinstance(post.get("hashtags"), list):
-                raise ValueError("Missing caption or hashtag list")
+            if not all(isinstance(post.get(key), str) and post[key].strip()
+                       for key in ("caption", "image_prompt")):
+                raise ValueError("Missing caption or image prompt")
+            tags = post.get("hashtags")
+            if not isinstance(tags, list) or not tags or not all(isinstance(t, str) and t.strip() for t in tags):
+                raise ValueError("Invalid hashtag list")
         for reel in creative["reels"]:
             if not reel.get("scene_plan") or not reel.get("voiceover_text"):
                 raise ValueError("Missing storyboard or narration")

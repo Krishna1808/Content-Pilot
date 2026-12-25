@@ -44,6 +44,7 @@ class CampaignTests(unittest.TestCase):
                     self.assertEqual(result.size, (1080, 1350))
 
     def test_export_gate(self):
+        from services.readiness import media_digest
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "outputs"
             root.mkdir()
@@ -54,7 +55,7 @@ class CampaignTests(unittest.TestCase):
                 path = root / str(i)
                 path.write_bytes(b"fixture")
                 group, key = ("posts", "image_file_path") if i < 5 else ("reels", "video_file_path")
-                state[group].append({key: str(path), "day": i+1, "approved": True})
+                state[group].append({key: str(path), "day": i+1, "approved": True, "reviewed_sha256": media_digest(path)})
             (root / "old.png").write_bytes(b"old")
             with patch.object(main, "__file__", str(root.parent / "main.py")), patch.object(
                 main, "_get_current_state", return_value=state

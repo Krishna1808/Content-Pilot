@@ -5,6 +5,7 @@ from uuid import uuid4
 from agents.poster import render
 from services.image_client import ImageClient
 from services.visual_review import review_posters
+from services.readiness import media_digest
 
 
 def candidate(state, post, brief, regenerate=False, issue=None, preview=None):
@@ -63,9 +64,14 @@ def inspect_posts(state, posts, repair):
                 continue
             result = results.get(day)
             if result and result["status"] == "pass":
+                try:
+                    digest = media_digest(replacements[day]["image_file_path"])
+                except OSError:
+                    check["note"] += " Replacement unavailable. Original retained."
+                    continue
                 post = next(p for p in posts if p["day"] == day)
                 post["repair"]["result"] = "replaced"
-                post.update(replacements[day])
+                post.update(replacements[day], reviewed_sha256=digest)
                 check.update(result)
                 check["note"] = "Regenerated once. " + check["note"]
             else:

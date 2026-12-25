@@ -42,7 +42,8 @@ def run_content_planner_agent(state: AgentState) -> AgentState:
             if sorted(d["day"] for d in days) != list(range(1, 8)):
                 raise ValueError("Expected unique days 1 through 7")
             for day in days:
-                if not all(day.get(key) for key in ("hook", "topic", "content_idea")):
+                if not all(isinstance(day.get(key), str) and day[key].strip()
+                           for key in ("hook", "topic", "content_idea", "cta")):
                     raise ValueError("Incomplete calendar entry")
             state["content_plan"] = result_json
             state["execution_logs"].append({

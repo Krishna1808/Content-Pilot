@@ -53,12 +53,14 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(send(action="save").status_code, 409)
 
     def test_repair(self):
+        new = str(Path(self.post["image_file_path"]).with_name("replacement.png"))
+        Image.new("RGB", (1080, 1350), "blue").save(new)
         for verdict in ["warning", "pass", "skipped"]:
             post = self.post.copy()
             warning = [dict(day=2, status="warning", note="extra hands")]
             result = [dict(day=2, status=verdict, note="review")]
             with patch("services.studio.review_posters", side_effect=[warning, result]), patch(
-                    "services.studio.candidate", return_value=dict(image_file_path="new")) as create:
+                    "services.studio.candidate", return_value=dict(image_file_path=new)) as create:
                 inspect_posts(self.state, [post], True)
                 create.assert_called_once()
-                self.assertEqual(post["image_file_path"] == "new", verdict == "pass")
+                self.assertEqual(post["image_file_path"] == new, verdict == "pass")

@@ -248,6 +248,12 @@ export default function WorkspacePage() {
           </div>
         )
       )}
+      {activeTab === "spend" && campaignStatus === "idle" && state?.review_report?.ready_for_export && (
+        <div className="notice">
+          If a media file changed after approval, check it again before export.
+          <button onClick={resumeCampaign}>Revalidate files</button>
+        </div>
+      )}
       {campaignStatus === "idle" && state?.resume_stage && (
         <div className="notice" role="alert">
           {state.stage_failure || "Processing was interrupted. Completed stages are saved."}
@@ -260,6 +266,9 @@ export default function WorkspacePage() {
             Validation failed. ZIP export is blocked.
             <button onClick={() => setActiveTab("spend")}>View checks</button>
             <button onClick={resumeCampaign}>Retry validation</button>
+          </> : state.review_report.needs_integrity_check ? <>
+            This campaign needs a fresh file check before approval.
+            <button onClick={resumeCampaign}>Revalidate files</button>
           </> : <>
             {state.review_report.status === "manual" ? "Manual review required" : "Awaiting approval"}
             {" · "}Days {state.review_report.pending_days.join(", ")}

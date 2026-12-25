@@ -113,10 +113,11 @@ const downloadCampaignZip = async (
   setProgress("Preparing ZIP…");
   try {
     const response = await fetch(getExportUrl(state), { cache: "no-store" });
-    if (!response.ok)
-      throw new Error(
-        "Campaign export unavailable. Check review flags and media files.",
-      );
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      throw new Error(typeof problem?.detail === "string" ? problem.detail :
+        "Campaign export unavailable. Check review flags and media files.");
+    }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await response.blob());
     link.download =

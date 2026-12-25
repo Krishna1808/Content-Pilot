@@ -120,6 +120,7 @@ export interface ComplianceCheck {
 export interface ReviewReport {
   status: "pending" | "manual" | "verified" | "failed";
   pending_days: number[];
+  needs_integrity_check?: boolean;
   checks: ComplianceCheck[];
   unsupported_claims_flagged: string[];
   ready_for_export: boolean;

@@ -1,6 +1,17 @@
 """Derive campaign readiness from current validation and versioned post approvals."""
 
 
+import hashlib
+
+
+def media_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def visual_issue(report, day):
     verified = False
     for check in report.get("checks", []):
@@ -38,7 +49,9 @@ def refresh_readiness(state):
             manual = True
         if not post.get("approved"):
             pending.append(day)
-    report.update(pending_days=pending,
-                  status="failed" if failed else "manual" if manual else
+    needs_integrity_check = any(not asset.get("reviewed_sha256")
+                                for asset in posts + (state.get("reels") or []))
+    report.update(pending_days=pending, needs_integrity_check=needs_integrity_check,
+                  status="failed" if failed else "manual" if manual or needs_integrity_check else
                          "pending" if pending else "verified",
-                  ready_for_export=not failed and not pending)
+                  ready_for_export=not failed and not pending and not needs_integrity_check)

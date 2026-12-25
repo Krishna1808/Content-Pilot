@@ -1,6 +1,6 @@
 import os
 from services.studio import inspect_posts
-from services.readiness import refresh_readiness
+from services.readiness import media_digest, refresh_readiness
 from PIL import Image
 from moviepy.video.io.ffmpeg_reader import ffmpeg_parse_infos
 import csv
@@ -122,6 +122,11 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
                 if image.size != (1080, 1350) or image.format != "PNG":
                     raise ValueError("Expected a 1080 × 1350 PNG")
                 image.load()
+            digest = media_digest(img_path)
+            if post.get("reviewed_sha256") != digest and visual_days is not None:
+                post.update(approved=False, accepted_issue="")
+                visual_days = visual_days | {day}
+            post["reviewed_sha256"] = digest
             valid_images.append(post)
             checks.append(dict(item=f"Day {day} Post Image File", status="pass", note="1080 × 1350 PNG"))
         except (OSError, ValueError) as exc:
@@ -152,6 +157,7 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
             info = ffmpeg_parse_infos(vid_path)
             if list(info.get("video_size", [])) != [1080, 1920] or info.get("duration", 0) < 14.95 or not info.get("audio_found"):
                 raise ValueError("Expected 1080 × 1920, at least 15 seconds and audio")
+            reel["reviewed_sha256"] = media_digest(vid_path)
             checks.append(dict(item=f"Day {day} Reel Video File", status="pass", note="Duration, dimensions and audio verified"))
         except Exception as exc:
             checks.append(dict(item=f"Day {day} Reel Video File", status="flag", note=str(exc)))

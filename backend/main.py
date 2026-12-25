@@ -370,6 +370,7 @@ def reset_campaign():
 def export_campaign(campaign_id: str, revision: int):
     """Package generated campaign assets into a single downloadable ZIP file."""
     import zipfile
+    import hashlib
     import io
     from fastapi.responses import StreamingResponse
     
@@ -389,6 +390,7 @@ def export_campaign(campaign_id: str, revision: int):
     # Only include the reviewed campaign. The output tree can contain older runs.
     from pathlib import Path
     root = Path(outputs_dir).resolve()
+    included = set()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for group, field, count in (("posts", "image_file_path", 5), ("reels", "video_file_path", 2)):
             items = state.get(group) or []
@@ -398,7 +400,17 @@ def export_campaign(campaign_id: str, revision: int):
                 asset = (root.parent / item[field]).resolve()
                 if not asset.is_relative_to(root) or not asset.is_file():
                     raise HTTPException(status_code=409, detail="Campaign file unavailable.")
-                archive.write(asset, asset.relative_to(root))
+                if asset in included:
+                    raise HTTPException(409, "Duplicate campaign file. Check your media.")
+                included.add(asset)
+                try:
+                    data = asset.read_bytes()
+                except OSError as exc:
+                    raise HTTPException(409, "Campaign file unavailable.") from exc
+                expected = item.get("reviewed_sha256")
+                if not data or hashlib.sha256(data).hexdigest() != expected:
+                    raise HTTPException(409, "Media changed after review. Restore the file or revalidate before export.")
+                archive.writestr(asset.relative_to(root).as_posix(), data)
         for key in ("business_details", "strategy", "content_plan", "posts", "reels",
                     "source_pack", "business_analysis", "review_report", "execution_logs"):
             value = state.get(key)

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import main
+from services.readiness import media_digest
 from agents import planner_agent as db
 from agents.review_packaging_agent import run_review_packaging_agent
 
@@ -35,12 +36,12 @@ class CampaignSafetyTests(unittest.TestCase):
                 if day in (2, 5):
                     file = folder / f"{day}.mp4"
                     file.write_bytes(b"reel")
-                    reels.append(dict(day=day, video_file_path=str(file), script="test", voiceover_text="test"))
+                    reels.append(dict(day=day, video_file_path=str(file),reviewed_sha256=media_digest(file), script="test", voiceover_text="test"))
                 else:
                     file = folder / f"{day}.png"
                     Image.new("RGB", (1080, 1350)).save(file)
                     posts.append(dict(day=day, image_file_path=str(file), source_path=str(file),
-                                      approved=True, caption="A caption long enough to pass the automated check today.",
+                                      approved=True, reviewed_sha256=media_digest(file), caption="A caption long enough to pass the automated check today.",
                                       image_prompt="coffee", hashtags=list("abcde")))
             paths = {k: str(folder) for k in ("analysis","strategy","content_plan","logs","source_pack","posts")}
             paths["spend_log"] = str(folder / "log.csv")
