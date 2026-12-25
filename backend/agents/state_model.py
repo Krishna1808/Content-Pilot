@@ -3,6 +3,7 @@ from typing import TypedDict, List, Dict, Any, Optional
 class AgentState(TypedDict):
     # Inputs & Config
     business_details: Dict[str, Any]
+    brand_logo: str
     config: Dict[str, Any]
     
     # Execution Outputs

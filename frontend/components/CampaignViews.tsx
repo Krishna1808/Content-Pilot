@@ -1,10 +1,12 @@
+import { CreativeStudio } from "./CreativeStudio";
+import { Home, templates } from "./Workspace";
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import JSZip from "jszip";
+import { getExportUrl } from "../services/api";
 import { motion, AnimatePresence } from "framer-motion";
-import { 
-  IndianRupee, 
-  Sparkles, 
-  CheckCircle, 
+import {
+  IndianRupee,
+  Sparkles,
+  CheckCircle,
   FileText,
   Copy,
   Check,
@@ -30,16 +32,16 @@ import {
   Target,
   Smile,
   Archive,
-  X
+  X,
 } from "lucide-react";
-import { 
-  AgentState, 
-  BusinessDetails, 
-  Strategy, 
+import {
+  AgentState,
+  BusinessDetails,
+  Strategy,
   CalendarDay,
   PostAsset,
   ReelAsset,
-  SpendLogEntry
+  SpendLogEntry,
 } from "../services/types";
 import { getAssetUrl } from "../services/api";
 
@@ -63,21 +65,25 @@ const CopyButton: React.FC<{ text: string }> = ({ text }) => {
     setTimeout(() => setCopied(false), 2000);
   };
   return (
-    <button 
+    <button
       onClick={handleCopy}
-      className="p-2 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] text-[#8D735E] hover:text-[#3E3027] hover:bg-[#3E3027]/5 hover:scale-105 active:scale-95 transition-all duration-200"
+      className="p-2 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--ink)]/5 hover:scale-105 active:scale-95 transition-all duration-200"
       title="Copy to clipboard"
     >
-      {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+      {copied ? (
+        <Check className="w-4 h-4 text-emerald-600" />
+      ) : (
+        <Copy className="w-4 h-4" />
+      )}
     </button>
   );
 };
 
 // Campaign Export Helper (Markdown file generation)
 const exportCampaignStrategy = (state: AgentState) => {
-  let doc = `# Brew & Bloom Café — Campaign Strategy Package\n\n`;
+  let doc = `# Content Pilot — Campaign Strategy Package\n\n`;
   doc += `## 1. Brand Guidelines & Business Specs\n`;
-  doc += `- **Brand Name**: ${state.business_details.name || "Brew & Bloom Café"}\n`;
+  doc += `- **Brand Name**: ${state.business_details.name || "Content Pilot"}\n`;
   doc += `- **Category**: ${state.business_details.category}\n`;
   doc += `- **Location**: ${state.business_details.location}\n`;
   doc += `- **Unique Selling Proposition**: ${state.business_details.usp}\n`;
@@ -96,7 +102,7 @@ const exportCampaignStrategy = (state: AgentState) => {
 
   if (state.content_plan?.days) {
     doc += `## 3. Sequential 7-Day Calendar Schedule\n\n`;
-    state.content_plan.days.forEach(day => {
+    state.content_plan.days.forEach((day) => {
       doc += `### Day ${day.day} — ${day.format.toUpperCase()}\n`;
       doc += `- **Topic**: ${day.topic}\n`;
       doc += `- **Content Idea**: ${day.content_idea}\n`;
@@ -108,7 +114,7 @@ const exportCampaignStrategy = (state: AgentState) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.setAttribute("download", "brew_and_bloom_campaign_strategy.md");
+  link.setAttribute("download", "content_pilot_campaign_strategy.md");
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -117,95 +123,27 @@ const exportCampaignStrategy = (state: AgentState) => {
 // Build and trigger a single ZIP containing all images, reels, and strategy
 const downloadCampaignZip = async (
   state: AgentState,
-  setProgress: (msg: string | null) => void
+  setProgress: (msg: string | null) => void,
 ): Promise<void> => {
-  const zip = new JSZip();
-  const campaignName = state.business_details?.name?.replace(/\s+/g, "_") || "Campaign";
-
-  setProgress("Collecting assets…");
-
-  // 1. Strategy Markdown (inline build)
-  let strategyDoc = `# ${state.business_details?.name || "Campaign"} — Campaign Strategy Package\n\n`;
-  strategyDoc += `## 1. Brand Guidelines & Business Specs\n`;
-  strategyDoc += `- **Brand Name**: ${state.business_details?.name || "Brew & Bloom Café"}\n`;
-  strategyDoc += `- **Category**: ${state.business_details?.category || ""}\n`;
-  strategyDoc += `- **Location**: ${state.business_details?.location || ""}\n`;
-  strategyDoc += `- **USP**: ${state.business_details?.usp || ""}\n`;
-  strategyDoc += `- **Campaign Goal**: ${state.business_details?.goal || ""}\n`;
-  strategyDoc += `- **Tone**: ${state.business_details?.tone || ""}\n\n`;
-  if (state.strategy) {
-    const s = state.strategy;
-    strategyDoc += `## 2. Marketing Blueprints\n`;
-    strategyDoc += `- **Objective**: ${s.objective}\n`;
-    strategyDoc += `- **Target Audience**: ${s.target_audience}\n`;
-    strategyDoc += `- **Tone Selection**: ${s.tone}\n`;
-    strategyDoc += `- **Content Pillars**: ${s.content_pillars?.join(", ")}\n`;
-    strategyDoc += `- **Justification**: ${s.justification}\n\n`;
+  if (!state.review_report?.ready_for_export) return;
+  setProgress("Preparing ZIP…");
+  try {
+    const response = await fetch(getExportUrl(), { cache: "no-store" });
+    if (!response.ok)
+      throw new Error(
+        "Campaign export unavailable. Check review flags and media files.",
+      );
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download =
+      (state.business_details.name || "Campaign") + "_Campaign_Pack.zip";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : "Download failed");
+  } finally {
+    setProgress(null);
   }
-  if (state.content_plan?.days) {
-    strategyDoc += `## 3. 7-Day Content Calendar\n\n`;
-    state.content_plan.days.forEach((day) => {
-      strategyDoc += `### Day ${day.day} — ${day.format?.toUpperCase()}\n`;
-      strategyDoc += `- **Topic**: ${day.topic}\n`;
-      strategyDoc += `- **Content Idea**: ${day.content_idea}\n`;
-      strategyDoc += `- **CTA**: ${day.cta}\n\n`;
-    });
-  }
-  zip.file("strategy.md", strategyDoc);
-
-
-  // 2. Images folder
-  if (state.posts && state.posts.length > 0) {
-    const imgFolder = zip.folder("images");
-    let done = 0;
-    await Promise.all(
-      state.posts.map(async (post) => {
-        try {
-          const url = getAssetUrl(post.image_file_path);
-          const res = await fetch(url);
-          if (res.ok) {
-            const blob = await res.blob();
-            imgFolder!.file(`day_${post.day}_post.png`, blob);
-          }
-        } catch {}
-        done++;
-        setProgress(`Zipping images… ${done}/${state.posts!.length}`);
-      })
-    );
-  }
-
-  // 3. Reels folder
-  if (state.reels && state.reels.length > 0) {
-    const reelFolder = zip.folder("reels");
-    let done = 0;
-    await Promise.all(
-      state.reels.map(async (reel) => {
-        try {
-          const url = getAssetUrl(reel.video_file_path);
-          const res = await fetch(url);
-          if (res.ok) {
-            const blob = await res.blob();
-            reelFolder!.file(`day_${reel.day}_reel.mp4`, blob);
-          }
-        } catch {}
-        done++;
-        setProgress(`Zipping reels… ${done}/${state.reels!.length}`);
-      })
-    );
-  }
-
-  setProgress("Compressing bundle…");
-  const zipBlob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
-
-  // Trigger single download
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(zipBlob);
-  link.download = `${campaignName}_Campaign_Pack.zip`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(link.href);
-  setProgress(null);
 };
 
 const strategyDetail = (state: AgentState): boolean => {
@@ -219,294 +157,104 @@ export const DashboardView: React.FC<{
   state: AgentState;
   status: "idle" | "running";
   onNavigate: (tab: string) => void;
+  draftKey: string;
   archivedCampaigns: ArchivedCampaign[];
-}> = ({ state, status, onNavigate, archivedCampaigns }) => {
-  const [selectedArchive, setSelectedArchive] = useState<ArchivedCampaign | null>(null);
+}> = ({ state, status, onNavigate, draftKey, archivedCampaigns }) => {
+  const [selectedArchive, setSelectedArchive] =
+    useState<ArchivedCampaign | null>(null);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
-  const totalCost = state.spend_log.reduce((acc, curr) => acc + Number(curr.cost || 0), 0);
-  const completedAgents = state.execution_logs.filter(log => log.status === "success").length;
-
-  const isPipelineComplete = state.review_report !== null;
-
-  // Percentage for circular gauge — force 100% when pipeline is fully complete
-  const totalAgents = Math.max(state.execution_logs.length, 1);
-  const progressPercent = isPipelineComplete
-    ? 100
-    : Math.min(Math.round((completedAgents / totalAgents) * 100), 99);
-
+  const totalCost = state.spend_log.reduce(
+    (acc, curr) => acc + Number(curr.cost || 0),
+    0,
+  );
   return (
-    <div className="space-y-12 animate-fade-in pb-16 text-left">
-      {/* Cinematic Hero */}
-      <div className="relative rounded-3xl border border-[#5F4B3C]/8 bg-gradient-to-br from-[#FDFBF7] to-[#FAF8F5] p-8 shadow-sm overflow-hidden flex flex-col md:flex-row gap-8 items-center">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-[#C5A880]/5 rounded-full blur-3xl pointer-events-none" />
-        
-        {/* Generated brewing asset visual */}
-        <div className="w-full md:w-60 h-44 rounded-2xl overflow-hidden shrink-0 border border-[#5F4B3C]/10 shadow-md relative group bg-stone-100">
-          <img 
-            src="/coffee_brewing.png" 
-            alt="Artisan coffee brewing setup at Brew & Bloom Café"
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-103"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#1F1611]/30 to-transparent" />
+    <>
+      <Home
+        draftKey={draftKey}
+        state={state}
+        running={status === "running"}
+        go={onNavigate}
+        cost={totalCost}
+      />
+      {state.strategy && (
+        <div className="actions">
+          <button onClick={() => exportCampaignStrategy(state)}>
+            Export strategy
+          </button>
+          {state.review_report?.ready_for_export && (
+            <button
+              disabled={!!zipProgress || !state.review_report?.ready_for_export}
+              onClick={() => downloadCampaignZip(state, setZipProgress)}
+            >
+              {zipProgress || "Download campaign ZIP"}
+            </button>
+          )}
         </div>
-
-        {/* Hero description */}
-        <div className="flex-1 space-y-3 text-left">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3E3027]/5 border border-[#3E3027]/8 text-[9px] font-bold uppercase tracking-wider text-[#C5A880]">
-            <Coffee className="w-3.5 h-3.5" />
-            <span>Brew & Bloom sanctuary studio</span>
-          </div>
-          
-          <h2 className="font-serif text-3xl md:text-4xl font-semibold tracking-tight text-[#3E3027] leading-tight">
-            Crafting digital essence with the precision of a master barista.
-          </h2>
-          
-          <p className="text-xs text-[#8D735E] leading-relaxed max-w-2xl font-medium">
-            Welcome to your branding cockpit. Below lies the state of your seasonal launch plan, managed by eight specialized agents.
-          </p>
-
-          <div className="pt-2 flex flex-wrap gap-3">
-            {!state.strategy ? (
-              <button 
-                onClick={() => onNavigate("generate")}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#3E3027] hover:bg-[#5F4B3C] text-[#FAF8F5] text-xs font-bold transition-all shadow-lg shadow-[#3E3027]/12 hover:scale-[1.01]"
-              >
-                <span>Enter Campaign Studio</span>
-                <ArrowRight className="w-4 h-4 text-[#C5A880]" />
-              </button>
-            ) : !state.posts ? (
-              <button 
-                onClick={() => onNavigate("strategy")}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#C5A880] hover:bg-[#B89047] text-[#3E3027] text-xs font-bold transition-all shadow-md shadow-[#C5A880]/10"
-              >
-                <span>Tweak Formulated Strategy</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <div className="flex flex-wrap gap-3">
-                <button 
-                  onClick={() => onNavigate("calendar")}
-                  className="px-5 py-3 rounded-xl border border-[#5F4B3C]/12 hover:bg-[#3E3027]/5 text-xs font-bold text-[#3E3027] transition-all"
-                >
-                  Inspect Schedule
-                </button>
-                <button 
-                  onClick={() => onNavigate("posts")}
-                  className="px-5 py-3 rounded-xl bg-[#3E3027] hover:bg-[#5F4B3C] text-[#FAF8F5] text-xs font-bold transition-all shadow-md shadow-[#3E3027]/12"
-                >
-                  Browse Creative Feed
-                </button>
-              </div>
-            )}
-
-            {/* Campaign Package Export options */}
-            {isPipelineComplete && (
-              <div className="flex gap-2">
-                <button 
-                  onClick={() => exportCampaignStrategy(state)}
-                  className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl border border-[#C5A880]/40 text-[#B89047] hover:bg-[#C5A880]/5 text-xs font-bold transition-all"
-                  title="Download strategy Markdown"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>Download Strategy</span>
-                </button>
-                <button 
-                  onClick={() => downloadCampaignZip(state, setZipProgress)}
-                  disabled={!!zipProgress}
-                  className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl border border-[#5C6F59]/40 text-[#5C6F59] hover:bg-[#5C6F59]/5 text-xs font-bold transition-all disabled:opacity-60 disabled:cursor-wait"
-                  title="Download all images & reels as ZIP"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>{zipProgress ?? "Download Campaign ZIP"}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Rebuilt circular stats & metric cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-        
-        {/* Compilation progress Circular Gauge */}
-        <div className="p-6 rounded-3xl border border-[#5F4B3C]/8 bg-[#FDFBF7] shadow-sm flex items-center justify-between gap-6">
-          <div className="space-y-1.5 text-left">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#8D735E]">Pipeline Progress</span>
-            <h4 className="font-serif text-xl font-bold text-[#3E3027]">Agent Orchestrator</h4>
-            <p className="text-[10px] text-[#8D735E] font-semibold leading-relaxed">
-              {isPipelineComplete ? "All modules complete ✓" : `${totalAgents - completedAgents} agent${totalAgents - completedAgents !== 1 ? "s" : ""} queued`}
-            </p>
-          </div>
-          
-          {/* Circular SVG progress */}
-          <div className="relative w-20 h-20 shrink-0">
-            <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-              <path
-                className="text-[#5F4B3C]/5"
-                strokeWidth="3"
-                stroke="currentColor"
-                fill="none"
-                d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-              />
-              <path
-                className="text-[#C5A880] transition-all duration-1000"
-                strokeDasharray={`${progressPercent}, 100`}
-                strokeWidth="3"
-                strokeLinecap="round"
-                stroke="currentColor"
-                fill="none"
-                d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-              />
-            </svg>
-            <div className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-[#3E3027] font-mono">
-              {progressPercent}%
-            </div>
-          </div>
-        </div>
-
-        {/* Ledger & API Cost Card */}
-        <div className="p-6 rounded-3xl border border-[#5F4B3C]/8 bg-[#FDFBF7] shadow-sm flex items-center justify-between gap-6">
-          <div className="space-y-1 text-left">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#8D735E]">Ledger Spend</span>
-            <h4 className="font-serif text-xl font-bold text-[#3E3027] flex items-center gap-0.5">
-              <IndianRupee className="w-4 h-4 text-[#C5A880]" />
-              {totalCost.toFixed(2)}
-            </h4>
-            <p className="text-[10px] text-[#8D735E] font-semibold leading-relaxed">
-              API allocation: ₹100.00 max
-            </p>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-[#FAF8F5] border border-[#5F4B3C]/8 flex items-center justify-center text-lg shadow-inner">
-            💳
-          </div>
-        </div>
-
-        {/* Campaign Health Status */}
-        <div className="p-6 rounded-3xl border border-[#5F4B3C]/8 bg-[#FDFBF7] shadow-sm flex items-center justify-between gap-6">
-          <div className="space-y-1 text-left">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#8D735E]">System Health</span>
-            <h4 className="font-serif text-xl font-bold text-[#3E3027]">
-              {isPipelineComplete ? "Excellent" : state.strategy ? "Rendering" : "Idle Ready"}
-            </h4>
-            <p className="text-[10px] text-[#8D735E] font-semibold leading-relaxed">
-              Compliance checks: {isPipelineComplete ? "Passed" : "Awaiting files"}
-            </p>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-[#FAF8F5] border border-[#5F4B3C]/8 flex items-center justify-center text-lg shadow-inner">
-            🌿
-          </div>
-        </div>
-
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Brand identity overview details */}
-        <div className="lg:col-span-2 space-y-8">
-          <div className="p-6 rounded-3xl border border-[#5F4B3C]/8 bg-[#FDFBF7] space-y-6 shadow-sm">
-            <h3 className="font-serif font-bold text-base text-[#3E3027]">Current Brand Guidelines</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-xs leading-relaxed">
-              <div className="space-y-1.5 border-l-2 border-[#C5A880]/30 pl-4 py-0.5">
-                <span className="font-bold text-[#C5A880] uppercase tracking-wider text-[9px] block">Target Audience Profile</span>
-                <p className="text-[#8D735E] font-medium">{state.strategy?.target_audience || "Launch campaign first to build segments."}</p>
-              </div>
-              <div className="space-y-1.5 border-l-2 border-[#C5A880]/30 pl-4 py-0.5">
-                <span className="font-bold text-[#C5A880] uppercase tracking-wider text-[9px] block">Campaign Tone Suffix</span>
-                <p className="text-[#8D735E] font-medium">{state.strategy?.tone || "Warm, inviting, and premium."}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Previous Campaigns History list */}
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 border-b border-[#5F4B3C]/8 pb-2">
-              <Archive className="w-4.5 h-4.5 text-[#C5A880]" />
-              <h3 className="font-serif font-bold text-base text-[#3E3027]">Archived Campaign Records</h3>
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {archivedCampaigns.map((camp) => (
-                <div 
-                  key={camp.id}
-                  onClick={() => setSelectedArchive(camp)}
-                  className="p-5 rounded-2xl border border-[#5F4B3C]/8 bg-[#FDFBF7] text-left space-y-3 cursor-pointer hover:border-[#C5A880]/30 hover:scale-[1.01] active:scale-99 transition-all duration-300 shadow-sm relative group"
-                >
-                  <span className="text-[8px] font-bold tracking-widest text-[#B89047] uppercase block">{camp.date}</span>
-                  <h4 className="font-serif font-bold text-xs text-[#3E3027] line-clamp-1 group-hover:text-[#C5A880] transition-colors">{camp.name}</h4>
-                  <div className="flex justify-between items-center text-[9px] text-[#8D735E] font-mono border-t border-[#5F4B3C]/5 pt-2">
-                    <span>{camp.reach.split(" ")[0]} clicks</span>
-                    <span className="font-bold">{camp.cost}</span>
-                  </div>
-                </div>
-              ))}
-              {archivedCampaigns.length === 0 && (
-                <p className="text-xs text-[#8D735E] italic py-6 col-span-3 text-center">No archived campaign records found in this browser.</p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Timeline activity summary */}
-        <div className="space-y-6">
-          <div className="p-6 rounded-3xl border border-[#5F4B3C]/8 bg-[#FDFBF7] space-y-4 shadow-sm">
-            <h3 className="font-serif font-bold text-base text-[#3E3027] flex items-center gap-2">
-              <Activity className="w-4 h-4 text-[#C5A880]" />
-              <span>Pipeline Logs</span>
-            </h3>
-            
-            <div className="space-y-4">
-              {state.execution_logs.slice(-3).reverse().map((log, i) => (
-                <div key={i} className="flex gap-3 items-start text-xs pl-0.5 py-0.5">
-                  <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${log.status === "success" ? "bg-[#5C6F59] shadow-[0_0_6px_#5C6F59]" : "bg-rose-500 shadow-[0_0_6px_#EF4444]"}`} />
-                  <div className="space-y-0.5">
-                    <span className="font-bold text-[#3E3027]">{log.agent}</span>
-                    <span className="text-[#8D735E] block leading-relaxed font-medium">{log.message}</span>
-                  </div>
-                </div>
-              ))}
-              {state.execution_logs.length === 0 && (
-                <p className="text-xs text-[#8D735E] italic">No agent log files synced yet.</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Interactive Overlay modal for historical campaign detail */}
+      )}
+      {!!archivedCampaigns.length && (
+        <>
+          <h2>Previous campaigns</h2>
+          {archivedCampaigns.map((a) => (
+            <button
+              className="archive"
+              key={a.id}
+              onClick={() => setSelectedArchive(a)}
+            >
+              {a.name} · {a.date}
+            </button>
+          ))}
+        </>
+      )}
       <AnimatePresence>
         {selectedArchive && (
-          <div className="fixed inset-0 bg-[#3E3027]/25 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <motion.div 
+          <div className="fixed inset-0 bg-[var(--ink)]/25 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-[#FDFBF7] border border-[#5F4B3C]/10 rounded-3xl p-6 max-w-lg w-full space-y-6 shadow-xl relative text-left"
+              className="bg-[var(--panel)] border border-[var(--muted)]/10 rounded-3xl p-6 max-w-lg w-full space-y-6 shadow-xl relative text-left"
             >
-              <button 
+              <button
                 onClick={() => setSelectedArchive(null)}
-                className="absolute top-4 right-4 p-1.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] text-[#8D735E] hover:text-[#3E3027] transition-all"
+                className="absolute top-4 right-4 p-1.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] text-[var(--muted)] hover:text-[var(--ink)] transition-all"
               >
                 <X className="w-4 h-4" />
               </button>
 
               <div className="space-y-1">
-                <span className="text-[9px] font-bold uppercase tracking-widest text-[#B89047] font-mono">{selectedArchive.date}</span>
-                <h3 className="font-serif text-xl font-bold text-[#3E3027]">{selectedArchive.name}</h3>
+                <span className="text-xs font-bold uppercase tracking-widest text-[var(--accent)] font-mono">
+                  {selectedArchive.date}
+                </span>
+                <h3 className="font-sans text-xl font-bold text-[var(--ink)]">
+                  {selectedArchive.name}
+                </h3>
               </div>
 
-              <div className="space-y-4 text-xs leading-relaxed font-medium text-[#8D735E]">
+              <div className="space-y-4 text-xs leading-relaxed font-medium text-[var(--muted)]">
                 <div className="space-y-0.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#3E3027] block">Campaign Goal</span>
-                  <p className="text-[#8D735E]">{selectedArchive.goal}</p>
+                  <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)] block">
+                    Campaign Goal
+                  </span>
+                  <p className="text-[var(--muted)]">{selectedArchive.goal}</p>
                 </div>
                 <div className="space-y-0.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#3E3027] block">Brand Voice Tone</span>
-                  <p className="text-[#8D735E] capitalize">{selectedArchive.tone}</p>
+                  <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)] block">
+                    Brand Voice Tone
+                  </span>
+                  <p className="text-[var(--muted)] capitalize">
+                    {selectedArchive.tone}
+                  </p>
                 </div>
                 <div className="space-y-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-[#3E3027] block">Content Pillars Utilized</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink)] block">
+                    Content Pillars Utilized
+                  </span>
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {selectedArchive.pillars.map((pil, idx) => (
-                      <span key={idx} className="bg-[#FAF8F5] border border-[#5F4B3C]/8 text-[#3E3027] px-2.5 py-0.5 rounded-full text-[10px] font-semibold">
+                      <span
+                        key={idx}
+                        className="bg-[var(--canvas)] border border-[var(--muted)]/8 text-[var(--ink)] px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                      >
                         {pil}
                       </span>
                     ))}
@@ -514,22 +262,29 @@ export const DashboardView: React.FC<{
                 </div>
               </div>
 
-              <div className="flex justify-between items-center border-t border-[#5F4B3C]/10 pt-4 text-xs font-semibold">
+              <div className="flex justify-between items-center border-t border-[var(--muted)]/10 pt-4 text-xs font-semibold">
                 <div className="space-y-0.5">
-                  <span className="text-[9px] font-bold text-[#8D735E] uppercase tracking-wider block">Performance</span>
-                  <span className="text-[#3E3027] font-bold">{selectedArchive.reach}</span>
+                  <span className="text-xs font-bold text-[var(--muted)] uppercase tracking-wider block">
+                    Performance
+                  </span>
+                  <span className="text-[var(--ink)] font-bold">
+                    {selectedArchive.reach}
+                  </span>
                 </div>
                 <div className="space-y-0.5 text-right">
-                  <span className="text-[9px] font-bold text-[#8D735E] uppercase tracking-wider block">Ledger Cost</span>
-                  <span className="text-[#B89047] font-bold font-mono">{selectedArchive.cost}</span>
+                  <span className="text-xs font-bold text-[var(--muted)] uppercase tracking-wider block">
+                    Ledger Cost
+                  </span>
+                  <span className="text-[var(--accent)] font-bold font-mono">
+                    {selectedArchive.cost}
+                  </span>
                 </div>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
-
-    </div>
+    </>
   );
 };
 
@@ -539,160 +294,203 @@ export const DashboardView: React.FC<{
 export const GenerateCampaignView: React.FC<{
   state: AgentState;
   status: "idle" | "running";
-  onTrigger: (prompt: string, name: string) => void;
+  draftKey: string;
+  brand?: import("./BrandKit").Brand;
+  online: boolean;
+  onTrigger: (
+    prompt: string,
+    name: string,
+    tone: string,
+    audience: string,
+  ) => void;
   onNavigate: (tab: string) => void;
   onReset: () => void;
-}> = ({ state, status, onTrigger, onNavigate, onReset }) => {
-  const [prompt, setPrompt] = useState<string>("");
-  const [campaignName, setCampaignName] = useState<string>("");
-  
-  const handleSubmit = (e: React.FormEvent) => {
+}> = ({
+  state,
+  status,
+  draftKey,
+  brand,
+  online,
+  onTrigger,
+  onNavigate,
+  onReset,
+}) => {
+  const [draft, setDraft] = useState<Record<string, string>>(() =>
+    JSON.parse(sessionStorage.getItem(draftKey) || "{}"),
+  );
+  const {
+    prompt = "",
+    campaignName = "",
+    audience = brand?.audience || "",
+    tone = brand?.tone || "",
+  } = draft;
+  function change(fields: Record<string, string>) {
+    const next = { ...draft, ...fields };
+    sessionStorage.setItem(draftKey, JSON.stringify(next));
+    setDraft(next);
+  }
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!prompt.trim()) return;
-    onTrigger(prompt, campaignName.trim() || "Untitled Campaign");
-  };
-
-  const EXAMPLES = [
-    {
-      label: "Hazelnut Cold Brew Promo",
-      text: "Launch our new Hazelnut Cold Brew with a 20% discount. Target college students and young professionals. Increase café visits and Instagram engagement. Highlight our cozy ambience and premium coffee."
-    },
-    {
-      label: "Peach Iced Tea Summer Deal",
-      text: "Promote our fresh house-brewed Peach Iced Tea for the summer heat. Offer a buy-one-get-one-free deal on weekdays. Target office workers and remote freelancers. Focus on refreshingly cool flavors and comfy seating."
-    },
-    {
-      label: "Study Table Campaign",
-      text: "Highlight our work-friendly ambience with free high-speed Wi-Fi. Target students and digital nomads. Offer a special study-table discount of 15% on afternoon orders. Focus on productivity and great coffee."
-    }
-  ];
-
+    if (!online || !prompt.trim()) return;
+    onTrigger(
+      [prompt, audience && "Audience: " + audience, tone && "Tone: " + tone]
+        .filter(Boolean)
+        .join("\n"),
+      campaignName.trim() || "Untitled Campaign",
+      tone,
+      audience,
+    );
+  }
+  const EXAMPLES = templates;
   return (
     <div className="max-w-3xl space-y-8 animate-fade-in pb-16 text-left">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#5F4B3C]/8 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[var(--muted)]/8 pb-4">
         <div>
-          <h2 className="font-serif text-3xl font-bold tracking-tight text-[#3E3027]">AI Campaign Brief</h2>
-          <p className="text-xs text-[#8D735E] mt-1">
-            Describe your marketing goals for Brew & Bloom Café in plain English. The AI will formulate your campaign automatically.
+          <h2 className="font-sans text-3xl font-bold tracking-tight text-[var(--ink)]">
+            AI Campaign Brief
+          </h2>
+          <p className="text-xs text-[var(--muted)] mt-1">
+            Draft a seven-day plan. You’ll review the strategy before generating
+            five posts and two reels.
           </p>
         </div>
-        
+
         {(state.strategy || state.posts) && status === "idle" && (
-          <button 
+          <button
             onClick={onReset}
             className="self-start sm:self-auto px-4 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-600 transition-all flex items-center gap-1.5 shrink-0"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> Wipe Session
+            <RotateCcw className="w-3.5 h-3.5" /> Save & start new
           </button>
         )}
       </div>
 
+      <div className="notice">
+        Brief profile · {brand?.name || "Brew & Bloom (demo)"}{" "}
+        <button onClick={() => onNavigate("brands")}>Change brand</button>
+      </div>
       <AnimatePresence mode="wait">
         {status === "running" ? (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
-            className="p-10 rounded-3xl border border-[#5F4B3C]/10 bg-[#FDFBF7] text-center space-y-6 shadow-sm"
+            className="p-10 rounded-3xl border border-[var(--muted)]/10 bg-[var(--panel)] text-center space-y-6 shadow-sm"
           >
             <div className="flex justify-center">
-              <div className="w-14 h-14 rounded-full border border-[#C5A880]/30 border-t-[#3E3027] animate-spin" />
+              <div className="w-14 h-14 rounded-full border border-[var(--accent)]/30 border-t-[var(--ink)] animate-spin" />
             </div>
             <div className="space-y-2">
-              <h3 className="font-serif font-bold text-lg text-[#3E3027]">Analyzing Brief & Launching agents...</h3>
-              <p className="text-xs text-[#8D735E] max-w-md mx-auto leading-relaxed font-medium">
-                Parsing campaign parameters, conducting trend research, and generating strategy pillars. This will complete in 15-30 seconds.
+              <h3 className="font-sans font-bold text-lg text-[var(--ink)]">
+                Analyzing Brief & Launching agents...
+              </h3>
+              <p className="text-xs text-[var(--muted)] max-w-md mx-auto leading-relaxed font-medium">
+                Parsing campaign parameters, conducting trend research, and
+                generating strategy pillars. This will complete in 15-30
+                seconds.
               </p>
             </div>
-            
+
             {state.current_agent && state.current_agent !== "None" && (
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#FAF8F5] border border-[#5F4B3C]/8 text-xs font-bold text-[#3E3027]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#5C6F59] animate-pulse" />
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--canvas)] border border-[var(--muted)]/8 text-xs font-bold text-[var(--ink)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--greenish)] animate-pulse" />
                 Active Agent: {state.current_agent}
               </div>
             )}
           </motion.div>
         ) : state.strategy ? (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
             className="space-y-8"
           >
             {/* Active Campaign Parameters */}
-            <div className="p-6 rounded-3xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-5 shadow-sm text-left">
-              <div className="flex items-center justify-between border-b border-[#5F4B3C]/10 pb-3">
+            <div className="p-6 rounded-3xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-5 shadow-sm text-left">
+              <div className="flex items-center justify-between border-b border-[var(--muted)]/10 pb-3">
                 <div>
-                  <h3 className="font-serif font-bold text-lg text-[#3E3027]">
+                  <h3 className="font-sans font-bold text-lg text-[var(--ink)]">
                     {campaignName || "Active Campaign"}
                   </h3>
-                  <p className="text-[10px] text-[#8D735E] font-semibold mt-0.5">Campaign Parameters Decided</p>
+                  <p className="text-xs text-[var(--muted)] font-semibold mt-0.5">
+                    Campaign Parameters Decided
+                  </p>
                 </div>
-                <span className="text-[9px] font-bold uppercase tracking-wider text-[#5C6F59] bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                <span className="text-xs font-bold uppercase tracking-wider text-[var(--greenish)] bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                   Decided Specs
                 </span>
               </div>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs leading-relaxed">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-[#3E3027] font-bold">
-                    <Coffee className="w-4 h-4 text-[#C5A880]" />
-                    <span>Café Name & Brand</span>
+                  <div className="flex items-center gap-2 text-[var(--ink)] font-bold">
+                    <Coffee className="w-4 h-4 text-[var(--accent)]" />
+                    <span>Campaign brand</span>
                   </div>
-                  <p className="text-[#8D735E] font-medium pl-6">{state.business_details.name || "Brew & Bloom Café"}</p>
+                  <p className="text-[var(--muted)] font-medium pl-6">
+                    {state.business_details.name || "Content Pilot"}
+                  </p>
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-[#3E3027] font-bold">
-                    <MapPin className="w-4 h-4 text-[#C5A880]" />
+                  <div className="flex items-center gap-2 text-[var(--ink)] font-bold">
+                    <MapPin className="w-4 h-4 text-[var(--accent)]" />
                     <span>Location specs</span>
                   </div>
-                  <p className="text-[#8D735E] font-medium pl-6">{state.business_details.location}</p>
+                  <p className="text-[var(--muted)] font-medium pl-6">
+                    {state.business_details.location}
+                  </p>
                 </div>
 
-                <div className="space-y-1 md:col-span-2 border-t border-[#5F4B3C]/5 pt-3">
-                  <div className="flex items-center gap-2 text-[#3E3027] font-bold">
-                    <Target className="w-4 h-4 text-[#C5A880]" />
+                <div className="space-y-1 md:col-span-2 border-t border-[var(--muted)]/5 pt-3">
+                  <div className="flex items-center gap-2 text-[var(--ink)] font-bold">
+                    <Target className="w-4 h-4 text-[var(--accent)]" />
                     <span>Campaign Details & Extraction Goal</span>
                   </div>
-                  <p className="text-[#8D735E] font-medium pl-6 whitespace-pre-wrap">{state.business_details.goal}</p>
+                  <p className="text-[var(--muted)] font-medium pl-6 whitespace-pre-wrap">
+                    {state.business_details.goal}
+                  </p>
                 </div>
 
-                <div className="space-y-1 md:col-span-2 border-t border-[#5F4B3C]/5 pt-3">
-                  <div className="flex items-center gap-2 text-[#3E3027] font-bold">
-                    <Sparkles className="w-4 h-4 text-[#C5A880]" />
+                <div className="space-y-1 md:col-span-2 border-t border-[var(--muted)]/5 pt-3">
+                  <div className="flex items-center gap-2 text-[var(--ink)] font-bold">
+                    <Sparkles className="w-4 h-4 text-[var(--accent)]" />
                     <span>Static Value Proposition (USP)</span>
                   </div>
-                  <p className="text-[#8D735E] font-medium pl-6 italic">"{state.business_details.usp}"</p>
+                  <p className="text-[var(--muted)] font-medium pl-6 italic">
+                    "{state.business_details.usp}"
+                  </p>
                 </div>
 
-                <div className="space-y-1 border-t border-[#5F4B3C]/5 pt-3">
-                  <div className="flex items-center gap-2 text-[#3E3027] font-bold">
-                    <Smile className="w-4 h-4 text-[#C5A880]" />
+                <div className="space-y-1 border-t border-[var(--muted)]/5 pt-3">
+                  <div className="flex items-center gap-2 text-[var(--ink)] font-bold">
+                    <Smile className="w-4 h-4 text-[var(--accent)]" />
                     <span>Brand Tone</span>
                   </div>
-                  <p className="text-[#8D735E] font-medium pl-6 capitalize">{state.business_details.tone}</p>
+                  <p className="text-[var(--muted)] font-medium pl-6 capitalize">
+                    {state.business_details.tone}
+                  </p>
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-[#5F4B3C]/10 flex gap-3">
-                <button 
+              <div className="pt-4 border-t border-[var(--muted)]/10 flex gap-3">
+                <button
                   onClick={() => onNavigate("strategy")}
-                  className="px-5 py-3 rounded-xl bg-[#3E3027] text-[#FAF8F5] hover:bg-[#5F4B3C] text-xs font-bold transition-all shadow-md shadow-[#3E3027]/10"
+                  className="px-5 py-3 rounded-xl bg-[var(--ink)] text-[var(--canvas)] hover:bg-[var(--muted)] text-xs font-bold transition-all shadow-md shadow-[var(--ink)]/10"
                 >
                   Review Strategy Blueprint
                 </button>
-                <button 
+                <button
                   onClick={onReset}
                   className="px-5 py-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-600 transition-all"
                 >
-                  Reset Session & Start New
+                  Save & start new
                 </button>
               </div>
             </div>
           </motion.div>
         ) : (
-          <motion.form 
+          <motion.form
             onSubmit={handleSubmit}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -700,53 +498,91 @@ export const GenerateCampaignView: React.FC<{
             className="space-y-8"
           >
             {/* ChatGPT / Notion AI style card container */}
-            <div className="p-8 rounded-3xl border border-[#5F4B3C]/10 bg-white space-y-6 shadow-sm relative">
-            {/* Campaign Name */}
+            <div className="p-8 rounded-3xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-6 shadow-sm relative">
+              <div className="fields">
+                <label>
+                  Target audience
+                  <input
+                    value={audience}
+                    onChange={(e) => change({ audience: e.target.value })}
+                    placeholder="Who should this reach?"
+                  />
+                </label>
+                <label>
+                  Brand voice
+                  <input
+                    value={tone}
+                    onChange={(e) => change({ tone: e.target.value })}
+                    placeholder="e.g. Bold and playful"
+                  />
+                </label>
+              </div>
               <div className="space-y-2">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Campaign Name</label>
+                <label
+                  className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
+                  htmlFor="campaignName"
+                >
+                  Campaign Name
+                </label>
                 <input
                   type="text"
+                  id="campaignName"
                   value={campaignName}
-                  onChange={(e) => setCampaignName(e.target.value)}
-                  placeholder="e.g. Monsoon Menu Launch, Cold Brew Summer Promo…"
-                  className="w-full px-5 py-3.5 rounded-2xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-sm text-[#3E3027] font-semibold placeholder:text-[#8D735E]/40"
+                  onChange={(e) => change({ campaignName: e.target.value })}
+                  placeholder="e.g. Summer collection launch"
+                  className="w-full px-5 py-3.5 rounded-2xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-sm text-[var(--ink)] font-semibold placeholder:text-[var(--muted)]/40"
                 />
               </div>
 
               <div className="space-y-2">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Campaign Brief</label>
-                <textarea 
+                <label
+                  className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
+                  htmlFor="prompt"
+                >
+                  Campaign Brief
+                </label>
+                <textarea
+                  id="prompt"
                   value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
+                  onChange={(e) => change({ prompt: e.target.value })}
                   placeholder="Describe the campaign parameters (products, discounts, goals, target demographics)..."
                   rows={5}
-                  className="w-full px-5 py-4 rounded-2xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-sm text-[#3E3027] leading-relaxed font-semibold placeholder:text-[#8D735E]/50 resize-none shadow-inner animate-fade-in"
+                  className="w-full px-5 py-4 rounded-2xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-sm text-[var(--ink)] leading-relaxed font-semibold placeholder:text-[var(--muted)]/50 resize-none shadow-inner animate-fade-in"
                   required
                 />
               </div>
 
-              <button 
+              <button
                 type="submit"
-                className="w-full py-4 rounded-2xl bg-[#3E3027] text-[#FAF8F5] hover:bg-[#5F4B3C] text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-md shadow-[#3E3027]/10 animate-fade-in"
+                disabled={!online || !prompt.trim()}
+                className="w-full py-4 rounded-2xl bg-[var(--ink)] text-[var(--canvas)] hover:bg-[var(--muted)] text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-md shadow-[var(--ink)]/10 animate-fade-in"
               >
-                <Play className="w-4 h-4 fill-[#FAF8F5]" />
-                Launch AI Campaign
+                <Play className="w-4 h-4 fill-[var(--canvas)]" />
+                {online ? "Generate strategy" : "Connect backend to generate"}
               </button>
             </div>
 
             {/* Helper Examples */}
             <div className="space-y-3">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E] block">Or Try An Example Prompt:</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] block">
+                Or Try An Example Prompt:
+              </span>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {EXAMPLES.map((ex, idx) => (
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => { setPrompt(ex.text); setCampaignName(ex.label); }}
-                    className="p-5 rounded-2xl border border-[#5F4B3C]/8 bg-[#FDFBF7] text-left space-y-2 hover:border-[#C5A880]/30 hover:scale-[1.01] active:scale-99 transition-all duration-300 shadow-sm"
+                    onClick={() => {
+                      change({ prompt: ex.text, campaignName: ex.label });
+                    }}
+                    className="p-5 rounded-2xl border border-[var(--muted)]/8 bg-[var(--panel)] text-left space-y-2 hover:border-[var(--accent)]/30 hover:scale-[1.01] active:scale-99 transition-all duration-300 shadow-sm"
                   >
-                    <h4 className="font-serif font-bold text-xs text-[#3E3027]">{ex.label}</h4>
-                    <p className="text-[10px] text-[#8D735E] line-clamp-3 leading-relaxed font-medium">{ex.text}</p>
+                    <h4 className="font-sans font-bold text-xs text-[var(--ink)]">
+                      {ex.label}
+                    </h4>
+                    <p className="text-xs text-[var(--muted)] line-clamp-3 leading-relaxed font-medium">
+                      {ex.text}
+                    </p>
                   </button>
                 ))}
               </div>
@@ -773,7 +609,9 @@ export const StrategyGateView: React.FC<{
 
   const [objective, setObjective] = useState(strategy?.objective || "");
   const [tone, setTone] = useState(strategy?.tone || "");
-  const [pillarsInput, setPillarsInput] = useState(strategy?.content_pillars.join(", ") || "");
+  const [pillarsInput, setPillarsInput] = useState(
+    strategy?.content_pillars.join(", ") || "",
+  );
   const initializedRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -792,15 +630,17 @@ export const StrategyGateView: React.FC<{
 
   if (!strategy) {
     return (
-      <div className="p-8 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] text-center space-y-4 max-w-md mx-auto my-12 shadow-sm animate-fade-in">
-        <AlertTriangle className="w-8 h-8 text-[#C5A880] mx-auto animate-pulse" />
-        <h3 className="font-serif font-bold text-lg text-[#3E3027]">No Strategy Formulated</h3>
-        <p className="text-xs text-[#8D735E]">
+      <div className="p-8 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] text-center space-y-4 max-w-md mx-auto my-12 shadow-sm animate-fade-in">
+        <AlertTriangle className="w-8 h-8 text-[var(--accent)] mx-auto animate-pulse" />
+        <h3 className="font-sans font-bold text-lg text-[var(--ink)]">
+          No Strategy Formulated
+        </h3>
+        <p className="text-xs text-[var(--muted)]">
           Run Phase 1 agents first in the Campaign Studio.
         </p>
-        <button 
+        <button
           onClick={() => onNavigate("generate")}
-          className="px-4.5 py-2.5 rounded-xl bg-[#3E3027] text-[#FAF8F5] text-xs font-bold transition-all"
+          className="px-4.5 py-2.5 rounded-xl bg-[var(--ink)] text-[var(--canvas)] text-xs font-bold transition-all"
         >
           Open Studio
         </button>
@@ -814,7 +654,10 @@ export const StrategyGateView: React.FC<{
       ...strategy,
       objective,
       tone,
-      content_pillars: pillarsInput.split(",").map(p => p.trim()).filter(Boolean),
+      content_pillars: pillarsInput
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean),
     };
     onApprove(updatedStrategy);
   };
@@ -822,32 +665,38 @@ export const StrategyGateView: React.FC<{
   return (
     <div className="space-y-8 animate-fade-in pb-16 text-left">
       <div>
-        <h2 className="font-serif text-3xl font-bold tracking-tight text-[#3E3027]">🚦 Human-in-the-Loop Checkpoint</h2>
-        <p className="text-xs text-[#8D735E] mt-1">
-          Review audited facts, customize content pillars, and trigger assets generation.
+        <h2 className="font-sans text-3xl font-bold tracking-tight text-[var(--ink)]">
+          🚦 Human-in-the-Loop Checkpoint
+        </h2>
+        <p className="text-xs text-[var(--muted)] mt-1">
+          Review audited facts, customize content pillars, and trigger assets
+          generation.
         </p>
       </div>
 
       <AnimatePresence mode="wait">
         {status === "running" ? (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
-            className="p-8 rounded-3xl border border-[#5F4B3C]/10 bg-[#FDFBF7] text-center space-y-6 shadow-sm max-w-xl mx-auto"
+            className="p-8 rounded-3xl border border-[var(--muted)]/10 bg-[var(--panel)] text-center space-y-6 shadow-sm max-w-xl mx-auto"
           >
             <div className="flex justify-center">
-              <div className="w-14 h-14 rounded-full border border-[#C5A880]/30 border-t-[#3E3027] animate-spin" />
+              <div className="w-14 h-14 rounded-full border border-[var(--accent)]/30 border-t-[var(--ink)] animate-spin" />
             </div>
             <div className="space-y-2">
-              <h3 className="font-serif font-bold text-xl text-[#3E3027]">Generating Media Deliverables...</h3>
-              <p className="text-xs text-[#8D735E] leading-relaxed font-medium">
-                Drawing creative graphics (FLUX) and compiling vertical MP4 reels (MoviePy). This can take 30-90 seconds.
+              <h3 className="font-sans font-bold text-xl text-[var(--ink)]">
+                Generating Media Deliverables...
+              </h3>
+              <p className="text-xs text-[var(--muted)] leading-relaxed font-medium">
+                Preparing post images and compiling vertical MP4 reels. Follow
+                progress in AI activity.
               </p>
             </div>
           </motion.div>
         ) : (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -856,27 +705,41 @@ export const StrategyGateView: React.FC<{
             {/* Audited facts list */}
             <div className="lg:col-span-1 space-y-6">
               {research && (
-                <div className="p-6 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-4 shadow-sm">
-                  <h3 className="font-serif font-bold text-[#3E3027] border-b border-[#FAF8F5] pb-2 text-xs uppercase tracking-wider font-semibold">Audited Trends</h3>
+                <div className="p-6 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm">
+                  <h3 className="font-sans font-bold text-[var(--ink)] border-b border-[var(--canvas)] pb-2 text-xs uppercase tracking-wider font-semibold">
+                    Audited Trends
+                  </h3>
                   <div className="space-y-3 text-xs leading-relaxed">
                     <div>
-                      <span className="font-bold text-[#3E3027] block mb-0.5">Scraped Keywords</span>
-                      <p className="text-[#8D735E] font-semibold">{research.trends?.join(", ") || "None"}</p>
+                      <span className="font-bold text-[var(--ink)] block mb-0.5">
+                        Scraped Keywords
+                      </span>
+                      <p className="text-[var(--muted)] font-semibold">
+                        {research.trends?.join(", ") || "None"}
+                      </p>
                     </div>
                     <div>
-                      <span className="font-bold text-[#3E3027] block mb-0.5">Vibe Markers</span>
-                      <p className="text-[#8D735E] font-semibold">{research.seasonal_vibes?.join(", ") || "None"}</p>
+                      <span className="font-bold text-[var(--ink)] block mb-0.5">
+                        Vibe Markers
+                      </span>
+                      <p className="text-[var(--muted)] font-semibold">
+                        {research.seasonal_vibes?.join(", ") || "None"}
+                      </p>
                     </div>
                   </div>
                 </div>
               )}
 
               {audit && (
-                <div className="p-6 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-4 shadow-sm">
-                  <h3 className="font-serif font-bold text-[#3E3027] border-b border-[#FAF8F5] pb-2 text-xs uppercase tracking-wider font-semibold">Audited Facts</h3>
+                <div className="p-6 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm">
+                  <h3 className="font-sans font-bold text-[var(--ink)] border-b border-[var(--canvas)] pb-2 text-xs uppercase tracking-wider font-semibold">
+                    Audited Facts
+                  </h3>
                   <div className="space-y-4 text-xs leading-relaxed">
-                    <ul className="list-disc pl-4 space-y-1.5 text-[#8D735E] font-semibold">
-                      {audit.facts?.slice(0, 3).map((f, idx) => <li key={idx}>{f}</li>)}
+                    <ul className="list-disc pl-4 space-y-1.5 text-[var(--muted)] font-semibold">
+                      {audit.facts
+                        ?.slice(0, 3)
+                        .map((f, idx) => <li key={idx}>{f}</li>)}
                     </ul>
                   </div>
                 </div>
@@ -884,48 +747,59 @@ export const StrategyGateView: React.FC<{
             </div>
 
             {/* Customization values */}
-            <form onSubmit={handleApprove} className="lg:col-span-2 p-6 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-6 shadow-sm">
-              <div className="flex items-center justify-between border-b border-[#FAF8F5] pb-4">
-                <h3 className="font-serif font-bold text-xl text-[#3E3027]">Refine Strategy</h3>
+            <form
+              onSubmit={handleApprove}
+              className="lg:col-span-2 p-6 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-6 shadow-sm"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--canvas)] pb-4">
+                <h3 className="font-sans font-bold text-xl text-[var(--ink)]">
+                  Refine Strategy
+                </h3>
                 {state.posts && (
-                  <span className="text-[10px] font-bold bg-emerald-50 border border-emerald-250 text-[#5C6F59] px-3 py-1 rounded-full flex items-center gap-1">
+                  <span className="text-xs font-bold bg-emerald-50 border border-emerald-250 text-[var(--greenish)] px-3 py-1 rounded-full flex items-center gap-1">
                     <CheckCircle className="w-3.5 h-3.5" /> Approved
                   </span>
                 )}
               </div>
-              
+
               <div className="space-y-5">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Campaign Objective</label>
-                  <input 
+                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                    Campaign Objective
+                  </label>
+                  <input
                     type="text"
                     value={objective}
-                    onChange={e => setObjective(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold disabled:opacity-50"
+                    onChange={(e) => setObjective(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold disabled:opacity-50"
                     required
                     disabled={!!state.posts}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Tone & Style</label>
-                  <input 
+                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                    Tone & Style
+                  </label>
+                  <input
                     type="text"
                     value={tone}
-                    onChange={e => setTone(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold disabled:opacity-50"
+                    onChange={(e) => setTone(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold disabled:opacity-50"
                     required
                     disabled={!!state.posts}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Content Pillars (comma separated)</label>
-                  <input 
+                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                    Content Pillars (comma separated)
+                  </label>
+                  <input
                     type="text"
                     value={pillarsInput}
-                    onChange={e => setPillarsInput(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold disabled:opacity-50"
+                    onChange={(e) => setPillarsInput(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold disabled:opacity-50"
                     required
                     disabled={!!state.posts}
                   />
@@ -935,24 +809,24 @@ export const StrategyGateView: React.FC<{
               <div className="pt-2">
                 {state.posts ? (
                   <div className="space-y-3">
-                    <div className="p-4 rounded-xl border border-emerald-100 bg-emerald-50 text-xs font-bold text-[#5C6F59] flex items-center gap-2.5">
+                    <div className="p-4 rounded-xl border border-emerald-100 bg-emerald-50 text-xs font-bold text-[var(--greenish)] flex items-center gap-2.5">
                       <CheckCircle className="w-5 h-5 shrink-0" />
-                      <span>Campaign compiled successfully! View media layout.</span>
+                      <span>View campaign media and drafts.</span>
                     </div>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => onNavigate("posts")}
-                      className="w-full py-3 rounded-xl bg-[#3E3027] text-[#FAF8F5] hover:bg-[#5F4B3C] text-xs font-bold transition-all"
+                      className="w-full py-3 rounded-xl bg-[var(--ink)] text-[var(--canvas)] hover:bg-[var(--muted)] text-xs font-bold transition-all"
                     >
                       Browse Deliverables
                     </button>
                   </div>
                 ) : (
-                  <button 
+                  <button
                     type="submit"
-                    className="w-full py-3.5 rounded-xl bg-[#3E3027] text-[#FAF8F5] hover:bg-[#5F4B3C] text-xs font-bold transition-all shadow-md shadow-[#3E3027]/10"
+                    className="w-full py-3.5 rounded-xl bg-[var(--ink)] text-[var(--canvas)] hover:bg-[var(--muted)] text-xs font-bold transition-all shadow-md shadow-[var(--ink)]/10"
                   >
-                    <Check className="w-4 h-4 text-[#FAF8F5]" />
+                    <Check className="w-4 h-4 text-[var(--canvas)]" />
                     Approve Strategy & Compile Media (Phase 2)
                   </button>
                 )}
@@ -979,10 +853,12 @@ export const ContentCalendarView: React.FC<{
 
   if (days.length === 0) {
     return (
-      <div className="p-8 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] text-center space-y-4 max-w-md mx-auto my-12 shadow-sm animate-fade-in">
-        <AlertTriangle className="w-8 h-8 text-[#C5A880] mx-auto animate-pulse" />
-        <h3 className="font-serif font-bold text-lg text-[#3E3027]">No Calendar Scheduled</h3>
-        <p className="text-xs text-[#8D735E]">
+      <div className="p-8 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] text-center space-y-4 max-w-md mx-auto my-12 shadow-sm animate-fade-in">
+        <AlertTriangle className="w-8 h-8 text-[var(--accent)] mx-auto animate-pulse" />
+        <h3 className="font-sans font-bold text-lg text-[var(--ink)]">
+          No Calendar Scheduled
+        </h3>
+        <p className="text-xs text-[var(--muted)]">
           Content is scheduled in Phase 2. Open Strategy gate first.
         </p>
       </div>
@@ -992,36 +868,41 @@ export const ContentCalendarView: React.FC<{
   return (
     <div className="space-y-8 animate-fade-in pb-16 text-left">
       <div>
-        <h2 className="font-serif text-3xl font-bold tracking-tight text-[#3E3027]">Content Calendar</h2>
-        <p className="text-xs text-[#8D735E] mt-1">
-          Exactly 5 Feed posts and 2 reels structured sequentially across a 7-day layout.
+        <h2 className="font-sans text-3xl font-bold tracking-tight text-[var(--ink)]">
+          Content Calendar
+        </h2>
+        <p className="text-xs text-[var(--muted)] mt-1">
+          Exactly 5 Feed posts and 2 reels structured sequentially across a
+          7-day layout.
         </p>
       </div>
 
       <div className="space-y-6 max-w-5xl mx-auto">
         {days.map((day, idx) => {
-          const post = day.format === "post" ? posts.find(p => p.day === day.day) : null;
-          const reel = day.format === "reel" ? reels.find(r => r.day === day.day) : null;
-          
+          const post =
+            day.format === "post" ? posts.find((p) => p.day === day.day) : null;
+          const reel =
+            day.format === "reel" ? reels.find((r) => r.day === day.day) : null;
+
           return (
-            <div 
-              key={idx} 
-              className="p-8 rounded-3xl border border-[#5F4B3C]/10 bg-[#FDFBF7] grid grid-cols-1 md:grid-cols-5 gap-8 shadow-sm hover:border-[#C5A880]/30 transition-all duration-300 relative group overflow-hidden"
+            <div
+              key={idx}
+              className="p-8 rounded-3xl border border-[var(--muted)]/10 bg-[var(--panel)] grid grid-cols-1 md:grid-cols-5 gap-8 shadow-sm hover:border-[var(--accent)]/30 transition-all duration-300 relative group overflow-hidden"
             >
               {/* Media Preview (2 Columns for larger display) */}
               <div className="md:col-span-2 flex flex-col justify-center">
                 {post ? (
-                  <div className="relative aspect-[4/5] rounded-2xl overflow-hidden bg-[#FAF8F5] border border-[#5F4B3C]/10 shadow-md w-full">
-                    <img 
-                      src={`${getAssetUrl(post.image_file_path)}?t=${sessionBuster}`} 
+                  <div className="relative aspect-[4/5] rounded-2xl overflow-hidden bg-[var(--canvas)] border border-[var(--muted)]/10 shadow-md w-full">
+                    <img
+                      src={`${getAssetUrl(post.image_file_path)}?t=${sessionBuster}`}
                       alt={`Day ${day.day} post`}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-103"
                     />
                   </div>
                 ) : reel ? (
-                  <div className="relative aspect-[9/16] rounded-2xl overflow-hidden bg-black border border-[#5F4B3C]/10 shadow-md flex items-center justify-center w-full">
-                    <video 
-                      src={getAssetUrl(reel.video_file_path)} 
+                  <div className="relative aspect-[9/16] rounded-2xl overflow-hidden bg-black border border-[var(--muted)]/10 shadow-md flex items-center justify-center w-full">
+                    <video
+                      src={getAssetUrl(reel.video_file_path)}
                       className="w-full h-full object-cover"
                       preload="metadata"
                       controls
@@ -1029,8 +910,10 @@ export const ContentCalendarView: React.FC<{
                     />
                   </div>
                 ) : (
-                  <div className="aspect-[4/5] rounded-2xl border border-dashed border-[#5F4B3C]/12 bg-[#FAF8F5] flex flex-col items-center justify-center p-6 text-center w-full">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E] animate-pulse">Compiling Visuals...</span>
+                  <div className="aspect-[4/5] rounded-2xl border border-dashed border-[var(--muted)]/12 bg-[var(--canvas)] flex flex-col items-center justify-center p-6 text-center w-full">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--muted)] animate-pulse">
+                      Compiling Visuals...
+                    </span>
                   </div>
                 )}
               </div>
@@ -1039,36 +922,40 @@ export const ContentCalendarView: React.FC<{
               <div className="md:col-span-3 flex flex-col justify-between space-y-5">
                 <div className="space-y-4">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[#3E3027] bg-[#FAF8F5] border border-[#5F4B3C]/10 px-3 py-1 rounded-xl shadow-inner font-mono">
+                    <span className="text-xs font-bold text-[var(--ink)] bg-[var(--canvas)] border border-[var(--muted)]/10 px-3 py-1 rounded-xl shadow-inner font-mono">
                       DAY {day.day}
                     </span>
-                    <span className={`text-[9px] font-bold px-2.5 py-0.5 rounded-full border uppercase tracking-wider font-mono ${
-                      day.format === "reel" 
-                        ? "bg-amber-50 text-[#B89047] border-[#C5A880]/30" 
-                        : "bg-[#FAF8F5] text-[#3E3027] border-[#5F4B3C]/10"
-                    }`}>
+                    <span
+                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full border uppercase tracking-wider font-mono ${
+                        day.format === "reel"
+                          ? "bg-amber-50 text-[var(--accent)] border-[var(--accent)]/30"
+                          : "bg-[var(--canvas)] text-[var(--ink)] border-[var(--muted)]/10"
+                      }`}
+                    >
                       {day.format}
                     </span>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-serif text-2xl font-bold text-[#3E3027] leading-tight">
+                    <h3 className="font-sans text-2xl font-bold text-[var(--ink)] leading-tight">
                       {day.topic}
                     </h3>
-                    <p className="text-xs text-[#8D735E] leading-relaxed font-semibold">
+                    <p className="text-xs text-[var(--muted)] leading-relaxed font-semibold">
                       {day.content_idea}
                     </p>
                   </div>
 
                   {/* Dynamic Caption / Script Display */}
                   {post && post.caption && (
-                    <div className="p-4.5 rounded-2xl bg-[#3E3027]/5 border border-[#5F4B3C]/5 space-y-2">
-                      <span className="text-[9px] font-bold uppercase tracking-widest text-[#8D735E] block">Generated Instagram Caption</span>
-                      <p className="text-xs text-[#3E3027] leading-relaxed font-medium">
+                    <div className="p-4.5 rounded-2xl bg-[var(--ink)]/5 border border-[var(--muted)]/5 space-y-2">
+                      <span className="text-xs font-bold uppercase tracking-widest text-[var(--muted)] block">
+                        Generated Instagram Caption
+                      </span>
+                      <p className="text-xs text-[var(--ink)] leading-relaxed font-medium">
                         {post.caption}
                       </p>
                       {post.hashtags && post.hashtags.length > 0 && (
-                        <p className="text-[10px] text-[#C5A880] font-mono font-bold leading-normal">
+                        <p className="text-xs text-[var(--accent)] font-mono font-bold leading-normal">
                           {post.hashtags.join(" ")}
                         </p>
                       )}
@@ -1076,15 +963,19 @@ export const ContentCalendarView: React.FC<{
                   )}
 
                   {reel && reel.script && (
-                    <div className="p-4.5 rounded-2xl bg-[#C5A880]/5 border border-[#C5A880]/12 space-y-2">
-                      <span className="text-[9px] font-bold uppercase tracking-widest text-[#B89047] block">Generated Reel Script & Plan</span>
-                      <p className="text-xs text-[#3E3027] leading-relaxed font-medium whitespace-pre-wrap italic">
+                    <div className="p-4.5 rounded-2xl bg-[var(--accent)]/5 border border-[var(--accent)]/12 space-y-2">
+                      <span className="text-xs font-bold uppercase tracking-widest text-[var(--accent)] block">
+                        Generated Reel Script & Plan
+                      </span>
+                      <p className="text-xs text-[var(--ink)] leading-relaxed font-medium whitespace-pre-wrap italic">
                         "{reel.script}"
                       </p>
                       {reel.voiceover_text && (
-                        <div className="border-t border-[#C5A880]/15 pt-2 mt-2">
-                          <span className="text-[9px] font-bold uppercase tracking-widest text-[#8D735E] block">Voiceover Narration</span>
-                          <p className="text-xs text-[#8D735E] leading-relaxed font-medium">
+                        <div className="border-t border-[var(--accent)]/15 pt-2 mt-2">
+                          <span className="text-xs font-bold uppercase tracking-widest text-[var(--muted)] block">
+                            Voiceover Narration
+                          </span>
+                          <p className="text-xs text-[var(--muted)] leading-relaxed font-medium">
                             {reel.voiceover_text}
                           </p>
                         </div>
@@ -1093,8 +984,12 @@ export const ContentCalendarView: React.FC<{
                   )}
 
                   <div className="text-xs font-semibold pt-2">
-                    <span className="font-bold text-[#3E3027]">CTA Target: </span>
-                    <span className="text-[#8D735E] italic">"{day.cta}"</span>
+                    <span className="font-bold text-[var(--ink)]">
+                      CTA Target:{" "}
+                    </span>
+                    <span className="text-[var(--muted)] italic">
+                      "{day.cta}"
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1111,7 +1006,8 @@ export const ContentCalendarView: React.FC<{
    ========================================== */
 export const AssetGalleryView: React.FC<{
   state: AgentState;
-}> = ({ state }) => {
+  onChange: (state: AgentState) => void;
+}> = ({ state, onChange }) => {
   const [filter, setFilter] = useState<"all" | "posts" | "reels">("all");
   const posts = state.posts || [];
   const reels = state.reels || [];
@@ -1119,11 +1015,14 @@ export const AssetGalleryView: React.FC<{
 
   if (posts.length === 0 && reels.length === 0) {
     return (
-      <div className="p-8 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] text-center space-y-4 max-w-md mx-auto my-12 shadow-sm animate-fade-in">
-        <AlertTriangle className="w-8 h-8 text-[#C5A880] mx-auto animate-pulse" />
-        <h3 className="font-serif font-bold text-lg text-[#3E3027]">No Media Compiled Yet</h3>
-        <p className="text-xs text-[#8D735E]">
-          Images and video files are generated during Phase 2. Run Strategy checkpoint first.
+      <div className="p-8 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] text-center space-y-4 max-w-md mx-auto my-12 shadow-sm animate-fade-in">
+        <AlertTriangle className="w-8 h-8 text-[var(--accent)] mx-auto animate-pulse" />
+        <h3 className="font-sans font-bold text-lg text-[var(--ink)]">
+          No Media Compiled Yet
+        </h3>
+        <p className="text-xs text-[var(--muted)]">
+          Images and video files are generated during Phase 2. Run Strategy
+          checkpoint first.
         </p>
       </div>
     );
@@ -1135,31 +1034,33 @@ export const AssetGalleryView: React.FC<{
 
   return (
     <div className="space-y-8 animate-fade-in pb-16 text-left">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#5F4B3C]/8 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[var(--muted)]/8 pb-4">
         <div>
-          <h2 className="font-serif text-3xl font-bold tracking-tight text-[#3E3027]">Media Gallery</h2>
-          <p className="text-xs text-[#8D735E] mt-1">
-            Displaying FLUX post templates and vertical MP4 video reels side-by-side.
+          <h2 className="font-sans text-3xl font-bold tracking-tight text-[var(--ink)]">
+            Creative Studio
+          </h2>
+          <p className="text-xs text-[var(--muted)] mt-1">
+            Edit a post, review its design and download the finished artwork.
           </p>
         </div>
 
         {/* Filter Pill selectors */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#3E3027]/5 border border-[#3E3027]/8 text-xs font-bold">
-          <button 
-            onClick={() => setFilter("all")} 
-            className={`px-3 py-1.5 rounded-lg transition-all ${filter === "all" ? "bg-[#3E3027] text-[#FAF8F5]" : "text-[#8D735E] hover:text-[#3E3027]"}`}
+        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[var(--ink)]/5 border border-[var(--ink)]/8 text-xs font-bold">
+          <button
+            onClick={() => setFilter("all")}
+            className={`px-3 py-1.5 rounded-lg transition-all ${filter === "all" ? "bg-[var(--ink)] text-[var(--canvas)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
           >
             All Items
           </button>
-          <button 
-            onClick={() => setFilter("posts")} 
-            className={`px-3 py-1.5 rounded-lg transition-all ${filter === "posts" ? "bg-[#3E3027] text-[#FAF8F5]" : "text-[#8D735E] hover:text-[#3E3027]"}`}
+          <button
+            onClick={() => setFilter("posts")}
+            className={`px-3 py-1.5 rounded-lg transition-all ${filter === "posts" ? "bg-[var(--ink)] text-[var(--canvas)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
           >
             Feed Posts
           </button>
-          <button 
-            onClick={() => setFilter("reels")} 
-            className={`px-3 py-1.5 rounded-lg transition-all ${filter === "reels" ? "bg-[#3E3027] text-[#FAF8F5]" : "text-[#8D735E] hover:text-[#3E3027]"}`}
+          <button
+            onClick={() => setFilter("reels")}
+            className={`px-3 py-1.5 rounded-lg transition-all ${filter === "reels" ? "bg-[var(--ink)] text-[var(--canvas)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
           >
             Video Reels
           </button>
@@ -1168,84 +1069,85 @@ export const AssetGalleryView: React.FC<{
 
       {/* Masonry Columns */}
       <div className="columns-1 md:columns-2 gap-6 space-y-6">
-        
         {/* Posts */}
-        {showPosts && posts.map((post, idx) => {
-          const imgUrl = `${getAssetUrl(post.image_file_path)}?t=${sessionBuster}`;
-          return (
-            <div 
-              key={`post-${idx}`}
-              className="break-inside-avoid p-5 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-4 shadow-sm hover:border-[#C5A880]/30 transition-all duration-300 mb-6"
-            >
-              <div className="relative aspect-[4/5] rounded-xl overflow-hidden bg-[#FAF8F5] border border-[#5F4B3C]/10 shadow-inner">
-                <img 
-                  src={imgUrl} 
-                  alt="Post"
-                  className="w-full h-full object-cover"
-                />
-                <span className="absolute top-2 left-2 bg-[#3E3027]/90 text-[#FAF8F5] font-bold text-[8px] px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
-                  DAY {post.day} POST
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <p className="text-xs text-[#3E3027] font-semibold leading-relaxed">
-                  {post.caption}
-                </p>
-                <div className="flex items-center justify-between border-t border-[#5F4B3C]/8 pt-3">
-                  <span className="text-[9px] font-bold text-[#8D735E] font-mono leading-none">
-                    FLUX GRAPHIC
+        {showPosts &&
+          posts.map((post, idx) => {
+            const imgUrl = `${getAssetUrl(post.image_file_path)}?t=${sessionBuster}`;
+            return (
+              <div
+                key={`post-${idx}`}
+                className="break-inside-avoid p-5 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm hover:border-[var(--accent)]/30 transition-all duration-300 mb-6"
+              >
+                <div className="relative aspect-[4/5] rounded-xl overflow-hidden bg-[var(--canvas)] border border-[var(--muted)]/10 shadow-inner">
+                  <img
+                    src={imgUrl}
+                    alt="Post"
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute top-2 left-2 bg-[var(--ink)]/90 text-[var(--canvas)] font-bold text-[8px] px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
+                    DAY {post.day} POST
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <CopyButton text={post.caption} />
+                </div>
+
+                <div className="space-y-3">
+                  <p className="text-xs text-[var(--ink)] font-semibold leading-relaxed">
+                    {post.caption}
+                  </p>
+                  <div className="flex items-center justify-between border-t border-[var(--muted)]/8 pt-3">
+                    <span className="text-xs font-bold text-[var(--muted)] font-mono leading-none">
+                      {post.approved ? "APPROVED" : "POST IMAGE"}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <CopyButton text={post.caption} />
+                    </div>
                   </div>
+                  {state.review_report && <CreativeStudio post={post} state={state} onChange={onChange} />}
                 </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
 
         {/* Reels */}
-        {showReels && reels.map((reel, idx) => {
-          const videoUrl = getAssetUrl(reel.video_file_path);
-          return (
-            <div 
-              key={`reel-${idx}`}
-              className="break-inside-avoid p-5 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-4 shadow-sm hover:border-[#C5A880]/30 transition-all duration-300 mb-6"
-            >
-              <div className="relative aspect-[9/16] rounded-xl overflow-hidden bg-black border border-[#5F4B3C]/10 shadow-inner">
-                {/* Autoplay on hover */}
-                <video 
-                  src={videoUrl}
-                  preload="metadata"
-                  loop
-                  muted
-                  controls
-                  playsInline
-                  className="w-full h-full object-cover"
-                />
-                <span className="absolute top-2 left-2 bg-[#C5A880] text-[#3E3027] font-bold text-[8px] px-2 py-0.5 rounded-full uppercase tracking-wider font-mono shadow-sm">
-                  DAY {reel.day} REEL
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <p className="text-xs text-[#3E3027] font-semibold leading-relaxed">
-                  {reel.voiceover_text}
-                </p>
-                <div className="flex items-center justify-between border-t border-[#5F4B3C]/8 pt-3">
-                  <span className="text-[9px] font-bold text-[#8D735E] font-mono leading-none">
-                    MOVIEPY VIDEO
+        {showReels &&
+          reels.map((reel, idx) => {
+            const videoUrl = getAssetUrl(reel.video_file_path);
+            return (
+              <div
+                key={`reel-${idx}`}
+                className="break-inside-avoid p-5 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm hover:border-[var(--accent)]/30 transition-all duration-300 mb-6"
+              >
+                <div className="relative aspect-[9/16] rounded-xl overflow-hidden bg-black border border-[var(--muted)]/10 shadow-inner">
+                  {/* Autoplay on hover */}
+                  <video
+                    src={videoUrl}
+                    preload="metadata"
+                    loop
+                    muted
+                    controls
+                    playsInline
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute top-2 left-2 bg-[var(--accent)] text-[var(--ink)] font-bold text-[8px] px-2 py-0.5 rounded-full uppercase tracking-wider font-mono shadow-sm">
+                    DAY {reel.day} REEL
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <CopyButton text={reel.voiceover_text} />
+                </div>
+
+                <div className="space-y-3">
+                  <p className="text-xs text-[var(--ink)] font-semibold leading-relaxed">
+                    {reel.voiceover_text}
+                  </p>
+                  <div className="flex items-center justify-between border-t border-[var(--muted)]/8 pt-3">
+                    <span className="text-xs font-bold text-[var(--muted)] font-mono leading-none">
+                      MP4 REEL
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <CopyButton text={reel.voiceover_text} />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
-
+            );
+          })}
       </div>
     </div>
   );
@@ -1264,42 +1166,53 @@ export const SpendHistoryView: React.FC<{
 }> = ({ state, spendLogs, readme }) => {
   const [search, setSearch] = useState<string>("");
   const [zipProgress, setZipProgress] = useState<string | null>(null);
-  const totalCost = spendLogs.reduce((acc, curr) => acc + Number(curr.cost || 0), 0);
+  const totalCost = spendLogs.reduce(
+    (acc, curr) => acc + Number(curr.cost || 0),
+    0,
+  );
   const reports = state.review_report;
 
   // Filter logs based on search string
-  const filteredLogs = spendLogs.filter(log => 
-    log.agent.toLowerCase().includes(search.toLowerCase()) || 
-    log.tool.toLowerCase().includes(search.toLowerCase())
+  const filteredLogs = spendLogs.filter(
+    (log) =>
+      log.agent.toLowerCase().includes(search.toLowerCase()) ||
+      log.tool.toLowerCase().includes(search.toLowerCase()),
   );
 
   return (
     <div className="space-y-8 animate-fade-in pb-16 text-left">
-      <div className="border-b border-[#5F4B3C]/8 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="border-b border-[var(--muted)]/8 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="font-serif text-3xl font-bold tracking-tight text-[#3E3027]">Campaign History & Ledger</h2>
-          <p className="text-xs text-[#8D735E] mt-1">
-            Search previous ledger runs, check transaction spend, and inspect compliance reports.
+          <h2 className="font-sans text-3xl font-bold tracking-tight text-[var(--ink)]">
+            Campaign History & Ledger
+          </h2>
+          <p className="text-xs text-[var(--muted)] mt-1">
+            Search previous ledger runs, check transaction spend, and inspect
+            compliance reports.
           </p>
         </div>
 
         {/* Global Export inside History panel */}
         {reports !== null && (
           <div className="flex gap-2">
-            <button 
+            <button
               onClick={() => exportCampaignStrategy(state)}
-              className="inline-flex items-center gap-1.5 px-4.5 py-2.5 rounded-xl border border-[#C5A880]/40 text-[#B89047] hover:bg-[#C5A880]/5 text-xs font-bold transition-all"
+              className="inline-flex items-center gap-1.5 px-4.5 py-2.5 rounded-xl border border-[var(--accent)]/40 text-[var(--accent)] hover:bg-[var(--accent)]/5 text-xs font-bold transition-all"
             >
               <FileText className="w-4 h-4" />
               <span>Export strategy</span>
             </button>
-            <button 
+            <button
               onClick={() => downloadCampaignZip(state, setZipProgress)}
-              disabled={!!zipProgress}
-              className="inline-flex items-center gap-1.5 px-4.5 py-2.5 rounded-xl border border-[#5C6F59]/40 text-[#5C6F59] hover:bg-[#5C6F59]/5 text-xs font-bold transition-all disabled:opacity-60 disabled:cursor-wait"
+              disabled={!!zipProgress || !state.review_report?.ready_for_export}
+              className="inline-flex items-center gap-1.5 px-4.5 py-2.5 rounded-xl border border-[var(--greenish)]/40 text-[var(--greenish)] hover:bg-[var(--greenish)]/5 text-xs font-bold transition-all disabled:opacity-60 disabled:cursor-wait"
             >
               <Download className="w-4 h-4" />
-              <span>{zipProgress ?? "Export Campaign ZIP"}</span>
+              <span>
+                {reports.ready_for_export
+                  ? (zipProgress ?? "Export Campaign ZIP")
+                  : "Export blocked"}
+              </span>
             </button>
           </div>
         )}
@@ -1308,45 +1221,64 @@ export const SpendHistoryView: React.FC<{
       {/* Search Input bar */}
       <div className="relative max-w-md">
         <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-          <Search className="w-4 h-4 text-[#8D735E]" />
+          <Search className="w-4 h-4 text-[var(--muted)]" />
         </span>
-        <input 
-          type="text" 
-          placeholder="Search by agent name or LLM tool..." 
+        <input
+          type="text"
+          placeholder="Search by agent name or LLM tool..."
           value={search}
-          onChange={e => setSearch(e.target.value)}
-          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FDFBF7] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold"
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--panel)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold"
         />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Compliance Reports Checklist */}
-        <div className="p-6 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-4 shadow-sm">
-          <h3 className="font-serif font-bold text-lg text-[#3E3027] border-b border-[#FAF8F5] pb-2">Compliance Checklists</h3>
-          
+        <div className="p-6 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-4 shadow-sm">
+          <h3 className="font-sans font-bold text-lg text-[var(--ink)] border-b border-[var(--canvas)] pb-2">
+            Compliance Checklists
+          </h3>
+
           {reports ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs font-semibold">
-                <span className="font-bold uppercase tracking-wider text-[#8D735E]">Readiness:</span>
-                <span className={`font-bold px-3 py-1 rounded-full text-[10px] border ${
-                  reports.ready_for_export 
-                    ? "bg-emerald-50 text-[#059669] border-[#059669]/30" 
-                    : "bg-rose-50 text-[#DC2626] border-rose-200"
-                }`}>
+                <span className="font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Readiness:
+                </span>
+                <span
+                  className={`font-bold px-3 py-1 rounded-full text-xs border ${
+                    reports.ready_for_export
+                      ? "bg-emerald-50 text-[#059669] border-[#059669]/30"
+                      : "bg-rose-50 text-[#DC2626] border-rose-200"
+                  }`}
+                >
                   {reports.ready_for_export ? "Passed Audit" : "Flagged"}
                 </span>
               </div>
-              
+
               <div className="space-y-2">
                 {reports.checks?.map((check, i) => (
-                  <div key={i} className="flex justify-between items-start text-xs p-3 rounded-lg bg-[#FAF8F5] border border-[#5F4B3C]/10">
+                  <div
+                    key={i}
+                    className="flex justify-between items-start text-xs p-3 rounded-lg bg-[var(--canvas)] border border-[var(--muted)]/10"
+                  >
                     <div className="space-y-0.5">
-                      <span className="font-bold text-[#3E3027] block">{check.item}</span>
-                      <p className="text-[#8D735E] leading-relaxed font-medium">{check.note}</p>
+                      <span className="font-bold text-[var(--ink)] block">
+                        {check.item}
+                      </span>
+                      <p className="text-[var(--muted)] leading-relaxed font-medium">
+                        {check.note}
+                      </p>
                     </div>
-                    <span className={`font-bold text-[8px] px-1.5 py-0.5 rounded uppercase font-mono border ${
-                      check.status === "pass" ? "text-[#5C6F59] bg-emerald-50/50 border-emerald-200" : "text-rose-600 bg-rose-50/50 border-rose-200"
-                    }`}>
+                    <span
+                      className={`font-bold text-[8px] px-1.5 py-0.5 rounded uppercase font-mono border ${
+                        check.status === "pass"
+                          ? "text-[var(--greenish)] bg-emerald-50/50 border-emerald-200"
+                          : check.status === "flag"
+                          ? "text-rose-600 bg-rose-50/50 border-rose-200"
+                          : "text-amber-800 bg-amber-50 border-amber-200"
+                      }`}
+                    >
                       {check.status}
                     </span>
                   </div>
@@ -1354,34 +1286,55 @@ export const SpendHistoryView: React.FC<{
               </div>
             </div>
           ) : (
-            <p className="text-xs text-[#8D735E] italic">No review checklist generated yet. Execute Phase 2 to compile assets.</p>
+            <p className="text-xs text-[var(--muted)] italic">
+              No review checklist generated yet. Execute Phase 2 to compile
+              assets.
+            </p>
           )}
         </div>
 
         {/* Ledger run history lists */}
-        <div className="p-6 rounded-2xl border border-[#5F4B3C]/10 bg-[#FDFBF7] shadow-sm flex flex-col justify-between">
+        <div className="p-6 rounded-2xl border border-[var(--muted)]/10 bg-[var(--panel)] shadow-sm flex flex-col justify-between">
           <div className="space-y-4">
-            <h3 className="font-serif font-bold text-lg text-[#3E3027] border-b border-[#FAF8F5] pb-2">Paid API Spend Ledger</h3>
+            <h3 className="font-sans font-bold text-lg text-[var(--ink)] border-b border-[var(--canvas)] pb-2">
+              Paid API Spend Ledger
+            </h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-[#5F4B3C]/10 text-[#8D735E]">
-                    <th className="py-2.5 font-bold uppercase tracking-wider text-[10px]">Agent</th>
-                    <th className="py-2.5 font-bold uppercase tracking-wider text-[10px]">Tool/API</th>
-                    <th className="py-2.5 font-bold uppercase tracking-wider text-[10px] text-right">Cost (₹)</th>
+                  <tr className="border-b border-[var(--muted)]/10 text-[var(--muted)]">
+                    <th className="py-2.5 font-bold uppercase tracking-wider text-xs">
+                      Agent
+                    </th>
+                    <th className="py-2.5 font-bold uppercase tracking-wider text-xs">
+                      Tool/API
+                    </th>
+                    <th className="py-2.5 font-bold uppercase tracking-wider text-xs text-right">
+                      Cost (₹)
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredLogs.map((log, i) => (
-                    <tr key={i} className="border-b border-[#FAF8F5] text-[#8D735E] hover:text-[#3E3027] transition-colors">
-                      <td className="py-3 font-semibold text-[#3E3027]">{log.agent}</td>
-                      <td className="py-3 font-mono text-[10px]">{log.tool}</td>
-                      <td className="py-3 text-right font-semibold font-mono">₹{Number(log.cost).toFixed(2)}</td>
+                    <tr
+                      key={i}
+                      className="border-b border-[var(--canvas)] text-[var(--muted)] hover:text-[var(--ink)] transition-colors"
+                    >
+                      <td className="py-3 font-semibold text-[var(--ink)]">
+                        {log.agent}
+                      </td>
+                      <td className="py-3 font-mono text-xs">{log.tool}</td>
+                      <td className="py-3 text-right font-semibold font-mono">
+                        ₹{Number(log.cost).toFixed(2)}
+                      </td>
                     </tr>
                   ))}
                   {filteredLogs.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="py-6 text-center text-[#8D735E] italic">
+                      <td
+                        colSpan={3}
+                        className="py-6 text-center text-[var(--muted)] italic"
+                      >
                         No transactions match search parameter.
                       </td>
                     </tr>
@@ -1390,10 +1343,12 @@ export const SpendHistoryView: React.FC<{
               </table>
             </div>
           </div>
-          
-          <div className="p-4 rounded-xl bg-[#FAF8F5] border border-[#5F4B3C]/10 flex items-center justify-between mt-4">
-            <span className="text-xs font-bold text-[#3E3027]">Total Run Cost:</span>
-            <span className="font-serif text-lg font-bold text-[#B89047] flex items-center gap-0.5">
+
+          <div className="p-4 rounded-xl bg-[var(--canvas)] border border-[var(--muted)]/10 flex items-center justify-between mt-4">
+            <span className="text-xs font-bold text-[var(--ink)]">
+              Total Run Cost:
+            </span>
+            <span className="font-sans text-lg font-bold text-[var(--accent)] flex items-center gap-0.5">
               <IndianRupee className="w-4 h-4" />
               {totalCost.toFixed(2)} / ₹100.00
             </span>
@@ -1412,10 +1367,16 @@ export const SettingsView: React.FC<{
   onSave: (config: Record<string, any>) => void;
 }> = ({ config, onSave }) => {
   const [useCache, setUseCache] = useState(config.settings?.use_cache ?? true);
-  const [delaySec, setDelaySec] = useState(config.settings?.gemini_delay_sec ?? 3.0);
-  const [llmModel, setLlmModel] = useState(config.settings?.llm_model ?? "gemini-2.0-flash");
-  const [fallbackModel, setFallbackModel] = useState(config.settings?.llm_fallback_model ?? "gemini-1.5-flash");
-  
+  const [delaySec, setDelaySec] = useState(
+    config.settings?.gemini_delay_sec ?? 3.0,
+  );
+  const [llmModel, setLlmModel] = useState(
+    config.settings?.llm_model ?? "gemini-2.0-flash",
+  );
+  const [fallbackModel, setFallbackModel] = useState(
+    config.settings?.llm_fallback_model ?? "gemini-1.5-flash",
+  );
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const updatedConfig = {
@@ -1426,7 +1387,7 @@ export const SettingsView: React.FC<{
         gemini_delay_sec: Number(delaySec),
         llm_model: llmModel,
         llm_fallback_model: fallbackModel,
-      }
+      },
     };
     onSave(updatedConfig);
   };
@@ -1434,71 +1395,89 @@ export const SettingsView: React.FC<{
   return (
     <div className="max-w-2xl space-y-8 animate-fade-in pb-16 text-left">
       <div>
-        <h2 className="font-serif text-3xl font-bold tracking-tight text-[#3E3027]">Studio Configuration</h2>
-        <p className="text-xs text-[#8D735E] mt-1">
-          Adjust LLM models, SQLite cached queries, and anti-throttling delay settings.
+        <h2 className="font-sans text-3xl font-bold tracking-tight text-[var(--ink)]">
+          Studio Configuration
+        </h2>
+        <p className="text-xs text-[var(--muted)] mt-1">
+          Adjust LLM models, SQLite cached queries, and anti-throttling delay
+          settings.
         </p>
       </div>
 
-      <form onSubmit={handleSave} className="p-8 rounded-3xl border border-[#5F4B3C]/10 bg-[#FDFBF7] space-y-6 shadow-sm">
-        <h3 className="font-serif font-bold text-xl text-[#3E3027] border-b border-[#FAF8F5] pb-3">Pipeline Controls</h3>
-        
+      <form
+        onSubmit={handleSave}
+        className="p-8 rounded-3xl border border-[var(--muted)]/10 bg-[var(--panel)] space-y-6 shadow-sm"
+      >
+        <h3 className="font-sans font-bold text-xl text-[var(--ink)] border-b border-[var(--canvas)] pb-3">
+          Pipeline Controls
+        </h3>
+
         <div className="space-y-5">
           <div className="space-y-1.5">
-            <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Primary LLM Orchestrator</label>
-            <input 
-              type="text" 
+            <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              Primary LLM Orchestrator
+            </label>
+            <input
+              type="text"
               value={llmModel}
-              onChange={e => setLlmModel(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold"
+              onChange={(e) => setLlmModel(e.target.value)}
+              className="w-full px-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold"
               required
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Fallback LLM Orchestrator</label>
-            <input 
-              type="text" 
+            <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              Fallback LLM Orchestrator
+            </label>
+            <input
+              type="text"
               value={fallbackModel}
-              onChange={e => setFallbackModel(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold"
+              onChange={(e) => setFallbackModel(e.target.value)}
+              className="w-full px-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold"
               required
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[10px] font-bold uppercase tracking-wider text-[#8D735E]">Stagger Request Delay (seconds)</label>
-            <input 
-              type="number" 
+            <label className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              Stagger Request Delay (seconds)
+            </label>
+            <input
+              type="number"
               step="0.5"
               value={delaySec}
-              onChange={e => setDelaySec(Number(e.target.value))}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#5F4B3C]/10 bg-[#FAF8F5] focus:outline-none focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/20 text-xs text-[#3E3027] font-semibold"
+              onChange={(e) => setDelaySec(Number(e.target.value))}
+              className="w-full px-4 py-2.5 rounded-xl border border-[var(--muted)]/10 bg-[var(--canvas)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-xs text-[var(--ink)] font-semibold"
               required
             />
-            <span className="text-[9px] text-[#8D735E] leading-normal block font-medium">
-              Spaces out API requests to prevent triggering free tier RPM limits.
+            <span className="text-xs text-[var(--muted)] leading-normal block font-medium">
+              Spaces out API requests to prevent triggering free tier RPM
+              limits.
             </span>
           </div>
 
           <div className="flex items-center gap-3 pt-2">
-            <input 
-              type="checkbox" 
+            <input
+              type="checkbox"
               id="useCache"
               checked={useCache}
-              onChange={e => setUseCache(e.target.checked)}
-              className="w-4.5 h-4.5 rounded border-[#5F4B3C]/10 bg-[#FAF8F5] text-[#3E3027] focus:ring-[#C5A880] cursor-pointer"
+              onChange={(e) => setUseCache(e.target.checked)}
+              className="w-4.5 h-4.5 rounded border-[var(--muted)]/10 bg-[var(--canvas)] text-[var(--ink)] focus:ring-[var(--accent)] cursor-pointer"
             />
-            <label htmlFor="useCache" className="text-xs font-bold text-[#8D735E] cursor-pointer">
+            <label
+              htmlFor="useCache"
+              className="text-xs font-bold text-[var(--muted)] cursor-pointer"
+            >
               Enable SQLite Response Cache
             </label>
           </div>
         </div>
 
         <div className="pt-2">
-          <button 
+          <button
             type="submit"
-            className="w-full py-3 rounded-xl bg-[#3E3027] text-[#FAF8F5] hover:bg-[#5F4B3C] text-xs font-bold transition-all"
+            className="w-full py-3 rounded-xl bg-[var(--ink)] text-[var(--canvas)] hover:bg-[var(--muted)] text-xs font-bold transition-all"
           >
             Save Configuration Changes
           </button>

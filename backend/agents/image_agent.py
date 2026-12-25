@@ -1,5 +1,6 @@
 import os
-import json
+from PIL import Image
+from agents.poster import direct, render
 import logging
 from agents.state_model import AgentState
 from agents.template_manager import load_template
@@ -17,7 +18,13 @@ def run_image_agent(state: AgentState) -> AgentState:
     config = state["config"]
     
     brand_voice = strategy.get("tone", "Cozy and warm")
-    business_name = config.get("business", {}).get("name", "Brew & Bloom Cafe")
+    biz = state["business_details"]
+    issues = []
+    import re
+    tags = ["#" + re.sub(r"[^\w]", "", item) for item in
+            (biz["name"], biz["category"], biz["location"], "BehindTheScenes",
+             "DiscoverMore", "Community", "InFocus", "NewIdeas")]
+    tags = list(dict.fromkeys(tag for tag in tags if len(tag) > 1))[:5]
     
     days_to_process = [d for d in content_plan.get("days", []) if d.get("format") == "post"]
     posts_results = []
@@ -35,29 +42,35 @@ def run_image_agent(state: AgentState) -> AgentState:
         logger.info(f"Generating creative for Day {day_num} (Post)...")
         
         creative_post = creative_posts.get(day_num, {})
-        caption = creative_post.get("caption", day_data["hook"])
-        hashtags = creative_post.get("hashtags", ["#BrewAndBloom", "#PuneCafe", "#MonsoonVibes"])
+        caption = creative_post.get("caption")
+        hashtags = creative_post.get("hashtags")
+        if not caption or not hashtags or not creative_post.get("image_prompt"):
+            issues.append(f"Day {day_num}: incomplete copy, using draft details")
+        if not caption:
+            caption = f"{day_data['hook']} — {biz['name']} · {biz['usp']}. {day_data['cta']} in the comments or by direct message."
+        hashtags = hashtags or tags
         optimized_prompt = creative_post.get("image_prompt") or (
-            f"{day_data.get('topic', '')}. {day_data.get('content_idea', '')}. "
-            "Photorealistic Instagram feed image, cozy cafe mood, warm natural light, no text, no logo."
+            f"{biz['category']}, {biz['usp']}. {day_data['content_idea']}"
         )
-            
-        # 3. Generate Image using the boosted optimized prompt
-        file_name = f"day_{day_num}_post.png"
-        file_path = os.path.join(outputs_dir, file_name)
-        
-        # Boost with high-aesthetic coffee house and professional photography keywords
-        boosted_prompt = optimized_prompt
-        if "photorealistic" not in boosted_prompt.lower():
-            boosted_prompt += ", photorealistic, professional food photography, cozy warm cafe lighting, depth of field, high-end commercial shot, 8k resolution"
-        else:
-            boosted_prompt += ", professional food photography, cozy warm cafe bokeh, depth of field"
-            
-        success = generator.generate(boosted_prompt, (1080, 1350), file_path)
+        file_path = os.path.join(outputs_dir, f"day_{day_num}_post.png")
+        brief = direct(day_data, creative_post, biz)
+        boosted_prompt = f"{optimized_prompt}, {brand_voice}, editorial photography, natural light, {brief['framing']}, no text"
+        sources = os.path.join(outputs_dir, "sources")
+        os.makedirs(sources, exist_ok=True)
+        source = os.path.join(sources, f"day_{day_num}.png")
+        success = generator.generate(boosted_prompt, (1080, 1350), source)
+        if success:
+            try:
+                render(source, file_path, brief, biz, state.get("brand_logo"))
+            except (ValueError, OSError, Image.DecompressionBombError):
+                logger.exception("Poster rendering failed")
+                issues.append(f"Day {day_num}: poster rendering failed")
+                success = False
         
         if not success:
             logger.warning(f"Image generation failed for Day {day_num}. Resorting to local fallback card.")
-            fallback_gen = LocalFallbackImageGenerator()
+            issues.append(f"Day {day_num}: local preview " + getattr(generator.generator, "error", ""))
+            fallback_gen = LocalFallbackImageGenerator(biz)
             fallback_gen.generate(
                 prompt=f"{day_data['topic']} - {day_data['hook']}",
                 size=(1080, 1350),
@@ -66,7 +79,9 @@ def run_image_agent(state: AgentState) -> AgentState:
             
         posts_results.append({
             "day": day_num,
-            "optimized_image_prompt": optimized_prompt,
+            "creative_brief": brief,
+            "source_path": source if success else None,
+            "optimized_image_prompt": boosted_prompt,
             "image_prompt": optimized_prompt,
             "image_file_path": file_path,
             "caption": caption,
@@ -74,13 +89,13 @@ def run_image_agent(state: AgentState) -> AgentState:
         })
         
         # Log ₹0 tool spend (HF Serverless + Qwen are free tier)
-        provider_name = config.get("settings", {}).get("image_provider", "huggingface")
+        provider_name = type(generator.generator).__name__ if success else "Local preview"
         state["spend_log"] = llm_helper.log_spend(state["spend_log"], "ImageAgent", f"Image Generator ({provider_name})", 0.0)
 
     state["posts"] = posts_results
     state["execution_logs"].append({
         "agent": "ImageAgent",
-        "status": "success",
-        "message": f"Generated {len(posts_results)} post creatives successfully."
+        "status": "failed" if issues else "success",
+        "message": "; ".join(issues) or f"Generated {len(posts_results)} post creatives successfully."
     })
     return state

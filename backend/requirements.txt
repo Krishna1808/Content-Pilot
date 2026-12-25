@@ -10,4 +10,4 @@ click<8.2
 fastapi
 uvicorn
 edge-tts
-
+python-dotenv

@@ -1,12 +1,13 @@
 import {
   CampaignStateResponse,
+  CampaignSummary,
   BusinessDetails,
   Strategy,
   SpendLogEntry,
-  ExecutionLogEntry
+  ExecutionLogEntry,
 } from "./types";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export const getCampaignState = async (): Promise<CampaignStateResponse> => {
   const res = await fetch(`${API_BASE_URL}/api/campaign/state`, {
@@ -18,22 +19,30 @@ export const getCampaignState = async (): Promise<CampaignStateResponse> => {
   return res.json();
 };
 
-export const runPhase1 = async (prompt: string): Promise<{ status: string }> => {
+export const runPhase1 = async (
+  prompt: string,
+  brand?: Record<string, string>,
+  name?: string,
+): Promise<{ status: string }> => {
   const res = await fetch(`${API_BASE_URL}/api/campaign/run-phase1`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify({ prompt, brand, name }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to trigger Phase 1" }));
+    const err = await res
+      .json()
+      .catch(() => ({ detail: "Failed to trigger Phase 1" }));
     throw new Error(err.detail || `Failed to trigger Phase 1`);
   }
   return res.json();
 };
 
-export const approvePhase2 = async (strategy: Strategy): Promise<{ status: string }> => {
+export const approvePhase2 = async (
+  strategy: Strategy,
+): Promise<{ status: string }> => {
   const approvalPayload = {
     objective: strategy.objective,
     content_pillars: strategy.content_pillars,
@@ -47,7 +56,9 @@ export const approvePhase2 = async (strategy: Strategy): Promise<{ status: strin
     body: JSON.stringify(approvalPayload),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to approve strategy" }));
+    const err = await res
+      .json()
+      .catch(() => ({ detail: "Failed to approve strategy" }));
     throw new Error(err.detail || `Failed to approve strategy`);
   }
   return res.json();
@@ -58,7 +69,9 @@ export const resetCampaign = async (): Promise<{ status: string }> => {
     method: "POST",
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to reset session" }));
+    const err = await res
+      .json()
+      .catch(() => ({ detail: "Failed to reset session" }));
     throw new Error(err.detail || `Failed to reset session`);
   }
   return res.json();
@@ -112,3 +125,25 @@ export const getReadme = async (): Promise<string> => {
   const data = await res.json();
   return data.content || "";
 };
+
+export async function campaignHistory(): Promise<CampaignSummary[]> {
+  const response = await fetch(API_BASE_URL + "/api/campaigns", {
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("Unable to load saved campaigns.");
+  return response.json();
+}
+
+export async function reopenCampaign(
+  id: string,
+): Promise<CampaignStateResponse> {
+  const response = await fetch(
+    API_BASE_URL + "/api/campaigns/" + encodeURIComponent(id) + "/open",
+    { method: "POST" },
+  );
+  if (!response.ok)
+    throw new Error(
+      "Cannot open this campaign. Check that generation has finished.",
+    );
+  return response.json();
+}

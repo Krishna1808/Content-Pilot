@@ -13,9 +13,9 @@ def run_business_analysis_agent(state: AgentState) -> AgentState:
         state["execution_logs"].append({
             "agent": "BusinessAnalysisAgent",
             "status": "success",
-            "message": "Used precomputed business analysis from the shared SourcePackAgent HF LLM call."
+            "message": "Used business facts supplied in the profile."
         })
-        state["spend_log"] = llm_helper.log_spend(state["spend_log"], "BusinessAnalysisAgent", "Shared SourcePackAgent HF LLM Result", 0.0)
+        state["spend_log"] = llm_helper.log_spend(state["spend_log"], "BusinessAnalysisAgent", "Business profile", 0.0)
         return state
 
     source_pack = state["source_pack"]
@@ -46,16 +46,13 @@ def run_business_analysis_agent(state: AgentState) -> AgentState:
             "status": "failed",
             "message": str(e)
         })
-        # Minimal fallback
+        biz = state["business_details"]
         state["business_analysis"] = {
-            "facts": ["Located in Pune", "Serves coffee"],
-            "assumptions": ["Prefers cozy atmosphere", "High weekend footfall"],
-            "usp": ["Specialty local brews"],
-            "target_audience": "Coffee lovers and students",
-            "brand_voice": "Friendly and cozy",
-            "opportunities": ["Monsoon seasonal menu"],
-            "gaps": ["No digital marketing footprint"]
+            "facts": [biz["name"], biz["category"], biz["location"]],
+            "assumptions": [], "usp": [biz["usp"]],
+            "target_audience": biz.get("audience", ""), "brand_voice": biz["tone"],
+            "opportunities": [biz["goal"]], "gaps": ["Analysis unavailable"]
         }
-        
-    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "BusinessAnalysisAgent", "HF Business LLM", 0.0)
+
+    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "BusinessAnalysisAgent", "Business LLM", 0.0)
     return state

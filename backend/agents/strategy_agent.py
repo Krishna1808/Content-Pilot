@@ -34,6 +34,11 @@ def run_strategy_agent(state: AgentState) -> AgentState:
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
+        for key in ("objective", "target_audience", "content_pillars", "tone", "ctas", "key_messages", "format_mix", "justification"):
+            if not result_json.get(key):
+                raise ValueError(f"Missing strategy field: {key}")
+        if not all(isinstance(result_json[k], list) for k in ("content_pillars", "ctas", "key_messages")):
+            raise ValueError("Invalid strategy lists")
         state["strategy"] = result_json
         state["execution_logs"].append({
             "agent": "StrategyAgent",
@@ -48,21 +53,17 @@ def run_strategy_agent(state: AgentState) -> AgentState:
             "status": "failed",
             "message": str(e)
         })
-        # Fallback strategy
-        goal_text = state.get("business_details", {}).get("goal", "")
-        has_monsoon = "monsoon" in goal_text.lower()
-        season_label = "Monsoon" if has_monsoon else "Summer"
-        
+        biz = state["business_details"]
+        state["execution_logs"][-1]["message"] = f"Using profile-based draft. {e}"
         state["strategy"] = {
-            "objective": f"Promote {season_label.lower()} menu launch and increase customer walk-ins",
-            "target_audience": "Students and young professionals in Pune",
-            "content_pillars": [f"{season_label} Comfort", "Craft Coffee", "Cozy Ambience"],
-            "key_messages": ["Warm up with our single-origin coffees", f"Experience {season_label.lower()} vibes in a cozy spot"],
-            "tone": "Warm and community-focused",
-            "ctas": ["Visit us today", "Book a table"],
+            "objective": biz.get("brief") or biz["goal"],
+            "target_audience": business_analysis["target_audience"],
+            "content_pillars": [biz["category"], biz["usp"], "Customer questions"],
+            "key_messages": [biz["usp"]], "tone": biz["tone"],
+            "ctas": ["Message us for details", "Share your questions"],
             "format_mix": {"posts": 5, "reels": 2},
-            "justification": f"Tapping into Pune {season_label.lower()} vibes matches local seasonal traffic."
+            "justification": "Draft from the supplied brief. AI strategy unavailable."
         }
-        
-    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "StrategyAgent", "HF Business LLM", 0.0)
+
+    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "StrategyAgent", "Business LLM", 0.0)
     return state

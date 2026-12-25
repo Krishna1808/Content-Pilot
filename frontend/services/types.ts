@@ -1,4 +1,5 @@
 export interface BusinessDetails {
+  color?: string; accent?: string; typography?: string;
   name: string;
   category: string;
   location: string;
@@ -82,6 +83,8 @@ export interface ContentPlan {
 }
 
 export interface PostAsset {
+  approved?: boolean;
+  creative_brief?: {headline:string; cta:string; layout:string; typography:string; color?:string; accent?:string};
   day: number;
   image_prompt: string;
   optimized_image_prompt?: string;
@@ -108,7 +111,7 @@ export interface ReelAsset {
 
 export interface ComplianceCheck {
   item: string;
-  status: "pass" | "flag";
+  status: "pass" | "flag" | "warning" | "skipped";
   note: string;
 }
 
@@ -132,7 +135,20 @@ export interface ExecutionLogEntry {
   message: string;
 }
 
+export interface CampaignSummary {
+  id: string;
+  name: string;
+  created: string;
+  brand: string;
+  brand_id: string;
+  status: string;
+  posts: number;
+  reels: number;
+}
+
 export interface AgentState {
+  campaign_id?: string;
+  campaign_name?: string;
   business_details: BusinessDetails;
   config: Record<string, any>;
   trend_research: TrendResearch | null;

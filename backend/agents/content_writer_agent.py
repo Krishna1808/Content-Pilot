@@ -31,6 +31,26 @@ def run_content_writer_agent(state: AgentState) -> AgentState:
             user_prompt=user_prompt,
         )
 
+        for group in ("posts", "reels"):
+            expected = {d["day"] for d in content_plan["days"] if d["format"] == group[:-1]}
+            if not isinstance(creative.get(group), list):
+                raise ValueError(f"Missing {group} array")
+            # Some JSON responses include an empty separator between valid entries.
+            items = [item for item in creative[group] if item not in ("", None)]
+            if not all(isinstance(item, dict) for item in items):
+                raise ValueError(f"Invalid {group} entries")
+            creative[group] = items
+            if len(items) != len(expected) or {item["day"] for item in items} != expected:
+                raise ValueError(f"Incomplete {group} for this calendar")
+        for post in creative["posts"]:
+            if not isinstance(post.get("caption"), str) or not isinstance(post.get("hashtags"), list):
+                raise ValueError("Missing caption or hashtag list")
+        for reel in creative["reels"]:
+            if not reel.get("scene_plan") or not reel.get("voiceover_text"):
+                raise ValueError("Missing storyboard or narration")
+            for scene in reel["scene_plan"]:
+                if not isinstance(scene.get("duration_sec"), (int, float)) or not 0 < scene["duration_sec"] <= 60:
+                    raise ValueError("Invalid scene duration")
         state["creative_assets"] = creative
         state["execution_logs"].append({
             "agent": "ContentWriterAgent",
@@ -51,7 +71,7 @@ def run_content_writer_agent(state: AgentState) -> AgentState:
 
     # Log spend ($0 because Qwen HF inference client is free)
     state["spend_log"] = llm_helper.log_spend(
-        state["spend_log"], "ContentWriterAgent", "Creative LLM Call (Qwen)", 0.0
+        state["spend_log"], "ContentWriterAgent", "Creative LLM", 0.0
     )
 
     return state

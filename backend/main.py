@@ -1,15 +1,16 @@
 import os
-import csv
 import logging
 import threading
 import yaml
 import json
-import sqlite3
+from datetime import datetime, timezone
+from uuid import uuid4
+from functools import wraps
 from typing import Any, Dict, Optional, List
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Setup backend directory relative imports
 import sys
@@ -20,7 +21,7 @@ from dotenv import load_dotenv
 _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 load_dotenv(dotenv_path=_env_path, override=True)
 
-from agents.planner_agent import WorkflowManager, load_state_from_db, save_state_to_db
+from agents.planner_agent import WorkflowManager, load_state_from_db, save_state_to_db, list_campaigns
 
 
 # Configure logger
@@ -43,9 +44,35 @@ CONFIG_PATH = "config/config.yaml"
 
 # Global lock and thread reference for background agent execution
 _RUNNING_THREAD: Optional[threading.Thread] = None
-_THREAD_LOCK = threading.Lock()
+_THREAD_LOCK = threading.RLock()
+
+
+def idle_only(fn):
+    @wraps(fn)
+    def guarded(*args, **kwargs):
+        with _THREAD_LOCK:
+            if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
+                raise HTTPException(status_code=409, detail="Wait for generation to finish.")
+            return fn(*args, **kwargs)
+    return guarded
+
+class BrandProfile(BaseModel):
+    id: str = ""
+    name: str
+    category: str
+    location: str
+    usp: str
+    audience: str
+    tone: str
+    color: str
+    accent: str
+    typography: str = "Editorial"
+    logo: str = Field(default="", max_length=667000)
+
 
 class CampaignBrief(BaseModel):
+    name: str = "Untitled campaign"
+    brand: Optional[BrandProfile] = None
     prompt: str
 
 class StrategyApproval(BaseModel):
@@ -66,7 +93,7 @@ def extract_brief_details(prompt: str, config: Dict[str, Any]) -> Dict[str, Any]
     
     system_prompt = (
         "You are an expert campaign coordinator. Your job is to analyze a natural-language "
-        "marketing campaign brief for 'Brew & Bloom Café' and extract structured details in JSON.\n\n"
+        "marketing campaign brief and extract structured details in JSON.\n\n"
         "Return EXACTLY a JSON object with these keys:\n"
         "- products (list of strings): Any products mentioned (e.g., ['Hazelnut Cold Brew'])\n"
         "- offer (string): Any discount or deal mentioned (e.g., '20% discount'), or 'None'\n"
@@ -89,12 +116,12 @@ def extract_brief_details(prompt: str, config: Dict[str, Any]) -> Dict[str, Any]
         logger.error(f"Failed to extract brief details: {e}")
         # Return fallback values
         return {
-            "products": ["Signature Cold Brew"],
+            "products": [],
             "offer": "None",
-            "objective": "Promote café parameters and increase engagement",
-            "audience": "Local coffee lovers",
+            "objective": "Increase engagement",
+            "audience": "Audience specified in brief",
             "tone": "Warm and inviting",
-            "theme": "Cozy café ambience"
+            "theme": "Brand storytelling"
         }
 
 def _load_config() -> Dict[str, Any]:
@@ -108,8 +135,16 @@ def _save_config(config: Dict[str, Any]):
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.safe_dump(config, f)
 
+def identify_campaign(state, name):
+    state.update(campaign_id=uuid4().hex, campaign_name=name.strip() or "Untitled campaign",
+                 created_at=datetime.now(timezone.utc).isoformat())
+
+
 def _get_current_state() -> Dict[str, Any]:
     state = load_state_from_db(SESSION_ID)
+    if state and not state.get("campaign_id") and (state.get("strategy") or state.get("posts")):
+        identify_campaign(state, state["business_details"]["name"] + " · Original campaign")
+        save_state_to_db(SESSION_ID, state)
     if not state:
         config = _load_config()
         biz = {
@@ -157,9 +192,9 @@ def _spawn_thread(target_fn):
 @app.get("/api/campaign/state")
 def get_campaign_state():
     """Retrieve the current campaign execution state."""
-    state = _get_current_state()
     is_running = False
     with _THREAD_LOCK:
+        state = _get_current_state()
         if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
             is_running = True
     
@@ -169,6 +204,7 @@ def get_campaign_state():
     }
 
 @app.post("/api/campaign/run-phase1")
+@idle_only
 def run_phase1(brief: CampaignBrief):
     """Trigger Phase 1 agent workflow (Research -> Strategy)."""
     state = _get_current_state()
@@ -179,7 +215,9 @@ def run_phase1(brief: CampaignBrief):
     config = _load_config()
     
     # Extract details using LLM from natural-language campaign brief
-    extracted = extract_brief_details(brief.prompt, config)
+    profile = brief.brand.model_dump(exclude={"logo"}) if brief.brand else None
+    context = f"Brand profile: {json.dumps(profile, ensure_ascii=False)}\n" if profile else ""
+    extracted = extract_brief_details(context + brief.prompt, config)
     
     goal_string = (
         f"Campaign Brief: {brief.prompt}\n\n"
@@ -199,7 +237,12 @@ def run_phase1(brief: CampaignBrief):
         "tone": extracted.get("tone") or STATIC_BREW_BLOOM_SPECS["tone"]
     }
     
+    if profile:
+        biz_details = {**profile, "goal": goal_string}
+
+    biz_details["brief"] = brief.prompt
     # Update state with extracted input and clear previous agent execution outputs
+    state["brand_logo"] = brief.brand.logo if brief.brand else ""
     state["business_details"] = biz_details
     state["trend_research"] = None
     state["source_pack"] = None
@@ -214,20 +257,13 @@ def run_phase1(brief: CampaignBrief):
     state["execution_logs"] = []
     state["spend_log"] = []
     
-    # Restore standard paths
-    state["config"]["paths"] = {
-        "posts": "outputs/posts",
-        "reels": "outputs/reels",
-        "analysis": "outputs/analysis",
-        "strategy": "outputs/strategy",
-        "content_plan": "outputs/content_plan",
-        "source_pack": "outputs/source_pack",
-        "logs": "outputs/logs",
-        "spend_log": "outputs/spend_log.csv",
-    }
-    
+    identify_campaign(state, brief.name)
+    root = "outputs/campaigns/" + state["campaign_id"]
+    config["paths"] = {key: f"{root}/{key}" for key in
+                       ("posts", "reels", "analysis", "strategy", "content_plan", "source_pack", "logs")}
+    config["paths"].update(outputs_root=root, spend_log=f"{root}/spend_log.csv", readme=f"{root}/README.md")
     config["business"] = biz_details
-    _save_config(config)
+    state.update(config=config, current_agent="None", next_agent="TrendResearchAgent")
     save_state_to_db(SESSION_ID, state)
     
     def task():
@@ -241,6 +277,7 @@ def run_phase1(brief: CampaignBrief):
     return {"status": "started"}
 
 @app.post("/api/campaign/approve-phase2")
+@idle_only
 def approve_phase2(approval: StrategyApproval):
     """Save strategy approval and trigger Phase 2 agent workflow (Planner -> Assets -> Review)."""
     state = _get_current_state()
@@ -252,10 +289,12 @@ def approve_phase2(approval: StrategyApproval):
         raise HTTPException(status_code=400, detail="No strategy found to approve. Please run Phase 1 first.")
         
     # Update strategy with edited inputs
+    if state.get("review_report"):
+        raise HTTPException(status_code=409, detail="This campaign has already been rendered.")
     state["strategy"]["objective"] = approval.objective
     state["strategy"]["content_pillars"] = approval.content_pillars
     state["strategy"]["tone"] = approval.tone
-    config = _load_config()
+    config = state["config"]
     save_state_to_db(SESSION_ID, state)
     
     def task():
@@ -268,85 +307,67 @@ def approve_phase2(approval: StrategyApproval):
     _spawn_thread(task)
     return {"status": "started"}
 
-@app.post("/api/campaign/reset")
-def reset_campaign():
-    """Wipe session cache, database, and outputs."""
+@app.get("/api/campaigns")
+def campaign_history():
     with _THREAD_LOCK:
-        if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-            raise HTTPException(status_code=400, detail="Cannot reset while a pipeline task is executing.")
-            
-    config = _load_config()
-    wm = WorkflowManager(SESSION_ID, {}, config)
-    wm.reset()
-    
-    # Wipe SQLite prompt response cache
-    try:
-        conn = sqlite3.connect("memory/state.sqlite")
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM llm_cache")
-        conn.commit()
-        conn.close()
-        logger.info("Cleared SQLite prompt response cache.")
-    except Exception as e:
-        logger.warning(f"Failed to clear SQLite cache: {e}")
-        
-    # Wipe outputs folders
-    outputs_dirs = ["outputs/posts", "outputs/reels", "outputs/analysis", "outputs/strategy", "outputs/content_plan", "outputs/source_pack", "outputs/logs"]
-    for directory in outputs_dirs:
-        dir_path = os.path.join(os.path.dirname(__file__), directory)
-        if os.path.exists(dir_path):
-            for file in os.listdir(dir_path):
-                file_path = os.path.join(dir_path, file)
-                try:
-                    if os.path.isfile(file_path):
-                        os.unlink(file_path)
-                except Exception as e:
-                    logger.warning(f"Failed to delete file {file_path}: {e}")
-                    
-    # Delete spend_log.csv
-    spend_log_path = os.path.join(os.path.dirname(__file__), "outputs/spend_log.csv")
-    if os.path.exists(spend_log_path):
-         try:
-             os.unlink(spend_log_path)
-         except Exception:
-             pass
-             
-    # Delete README.md
-    readme_path = os.path.join(os.path.dirname(__file__), "outputs/README.md")
-    if os.path.exists(readme_path):
-         try:
-             os.unlink(readme_path)
-         except Exception:
-             pass
-             
+        _get_current_state()
+        return list_campaigns()
+
+
+@app.post("/api/campaigns/{campaign_id}/open")
+@idle_only
+def open_campaign(campaign_id: str):
+    saved = load_state_from_db("campaign:" + campaign_id)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Campaign not found.")
+    _get_current_state()  # Preserve a legacy campaign before switching.
+    save_state_to_db(SESSION_ID, saved)
+    return {"state": saved, "status": "idle"}
+
+
+@app.post("/api/campaign/reset")
+@idle_only
+def reset_campaign():
+    """Leave the active campaign without discarding its history or assets."""
+    _get_current_state()
+    save_state_to_db(SESSION_ID, {})
     return {"status": "success"}
 
+
 @app.get("/api/campaign/export")
+@idle_only
 def export_campaign():
     """Package generated campaign assets into a single downloadable ZIP file."""
     import zipfile
     import io
     from fastapi.responses import StreamingResponse
     
+    state = _get_current_state()
+    report = state.get("review_report") or {}
+    if (_RUNNING_THREAD and _RUNNING_THREAD.is_alive()) or report.get("ready_for_export") is not True:
+        raise HTTPException(status_code=409, detail="Resolve campaign review flags before exporting.")
     zip_buffer = io.BytesIO()
     outputs_dir = os.path.join(os.path.dirname(__file__), "outputs")
     if not os.path.exists(outputs_dir):
         raise HTTPException(status_code=400, detail="No campaign outputs generated yet to export.")
         
-    has_files = False
-    with zipfile.ZipFile(zip_buffer, "a", zipfile.ZIP_DEFLATED, False) as zip_file:
-        for root, dirs, files in os.walk(outputs_dir):
-            for file in files:
-                if "reels_test" in root or "reels_flux_test" in root:
-                    continue
-                file_path = os.path.join(root, file)
-                rel_path = os.path.relpath(file_path, outputs_dir)
-                zip_file.write(file_path, arcname=rel_path)
-                has_files = True
-                
-    if not has_files:
-        raise HTTPException(status_code=400, detail="Campaign has not been fully compiled yet. No posts or reels found.")
-        
+    # Only include the reviewed campaign. The output tree can contain older runs.
+    from pathlib import Path
+    root = Path(outputs_dir).resolve()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for group, field, count in (("posts", "image_file_path", 5), ("reels", "video_file_path", 2)):
+            items = state.get(group) or []
+            if len(items) != count:
+                raise HTTPException(status_code=409, detail="Missing campaign items.")
+            for item in items:
+                asset = (root.parent / item[field]).resolve()
+                if not asset.is_relative_to(root) or not asset.is_file():
+                    raise HTTPException(status_code=409, detail="Campaign file unavailable.")
+                archive.write(asset, asset.relative_to(root))
+        for key in ("business_details", "strategy", "content_plan", "posts", "reels",
+                    "source_pack", "business_analysis", "review_report", "execution_logs"):
+            archive.writestr(f"{key}.json", json.dumps(state.get(key), indent=2, ensure_ascii=False))
+
     zip_buffer.seek(0)
     
     headers = {
@@ -357,8 +378,12 @@ def export_campaign():
 @app.get("/api/campaign/assets/{path:path}")
 def get_asset(path: str, range: Optional[str] = Header(None)):
     """Serve generated file assets (images, videos, logs) supporting range requests for video seeking."""
-    sanitized_path = os.path.normpath(path).lstrip(os.sep)
-    full_path = os.path.join(os.path.dirname(__file__), "outputs", sanitized_path)
+    from pathlib import Path
+    root = (Path(__file__).parent / "outputs").resolve()
+    asset = (root / path).resolve()
+    if not asset.is_relative_to(root):
+        raise HTTPException(status_code=404, detail="Asset not found")
+    full_path = str(asset)
     
     if not os.path.exists(full_path) or os.path.isdir(full_path):
         raise HTTPException(status_code=404, detail=f"Asset not found: {path}")
@@ -414,42 +439,26 @@ def get_asset(path: str, range: Optional[str] = Header(None)):
 
 @app.get("/api/campaign/logs/trace")
 def get_execution_trace():
-    """Retrieve raw agent execution trace JSON."""
-    trace_path = os.path.join(os.path.dirname(__file__), "outputs/logs/execution_trace.json")
-    if os.path.exists(trace_path):
-        try:
-            with open(trace_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return []
+    return _get_current_state()["execution_logs"]
+
 
 @app.get("/api/campaign/spend-log")
 def get_spend_log():
-    """Retrieve spend log as parsed JSON array."""
-    csv_path = os.path.join(os.path.dirname(__file__), "outputs/spend_log.csv")
-    logs = []
-    if os.path.exists(csv_path):
-        try:
-            with open(csv_path, "r", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    logs.append(row)
-        except Exception as e:
-            logger.error(f"Failed to read spend log CSV: {e}")
-    return logs
+    return [{"Date": row["date"], "Agent": row["agent"], "Tool / API": row["tool"],
+             "Cost (₹)": row["cost"], "Running Total (₹)": row["running_total"]}
+            for row in _get_current_state()["spend_log"]]
+
 
 @app.get("/api/campaign/readme")
 def get_readme():
-    """Retrieve generated README.md text content."""
-    readme_path = os.path.join(os.path.dirname(__file__), "outputs/README.md")
-    if os.path.exists(readme_path):
-        try:
-            with open(readme_path, "r", encoding="utf-8") as f:
+    state = _get_current_state()
+    if state.get("campaign_id"):
+        path = state["config"]["paths"].get("readme", "outputs/README.md")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
                 return {"content": f.read()}
-        except Exception:
-            pass
     return {"content": ""}
+
 
 @app.get("/api/campaign/config")
 def get_campaign_config():
@@ -461,3 +470,57 @@ def save_campaign_config(config: Dict[str, Any]):
     """Update settings configuration."""
     _save_config(config)
     return {"status": "success"}
+
+
+class StudioEdit(BaseModel):
+    campaign_id: str
+    version: str
+    action: str
+    layout: str
+    typography: str = Field(pattern="^(Editorial|Modern)$")
+    headline: str = Field(min_length=1, max_length=100)
+    cta: str = Field(min_length=1, max_length=100)
+    caption: str = Field(min_length=1, max_length=400)
+    color: str = Field(pattern="^#[a-fA-F0-9]{6}$")
+    accent: str = Field(pattern="^#[a-fA-F0-9]{6}$")
+
+
+@app.post("/api/campaign/posts/{day}/studio")
+@idle_only
+def edit_post(day: int, change: StudioEdit):
+    from io import BytesIO
+    from fastapi.responses import Response
+    from agents.poster import LAYOUTS
+    from agents.review_packaging_agent import run_review_packaging_agent
+    from services.studio import candidate
+
+    state = _get_current_state()
+    post = next((p for p in state.get("posts") or [] if p["day"] == day), None)
+    if (not post or change.campaign_id != state.get("campaign_id")
+            or change.version != post["image_file_path"] or not state.get("review_report")):
+        raise HTTPException(409, "Campaign changed or still rendering. Refresh before editing.")
+    if change.action not in ("preview", "save", "regenerate", "approve", "unapprove"):
+        raise HTTPException(422, "Unknown action.")
+    if change.action in ("approve", "unapprove"):
+        post["approved"] = change.action == "approve"
+    else:
+        if change.layout not in LAYOUTS or not all(
+                value.strip() for value in (change.headline, change.cta, change.caption)):
+            raise HTTPException(422, "Choose a layout and fill all text fields.")
+        if "source_path" in post and not post["source_path"] and change.action != "regenerate":
+            raise HTTPException(409, "Regenerate this missing photo first.")
+        brief = dict(layout=change.layout, typography=change.typography,
+                     headline=change.headline.strip(), cta=change.cta.strip(),
+                     color=change.color, accent=change.accent,
+                     framing="subject above center" if change.layout == "cover" else "centered subject")
+        preview = BytesIO() if change.action == "preview" else None
+        try:
+            updated = candidate(state, post, brief, change.action == "regenerate", preview=preview)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(422, "Could not render. Check the photo, logo or text length.") from exc
+        if preview is not None:
+            return Response(preview.getvalue(), media_type="image/png")
+        post.update(updated, caption=change.caption.strip())
+        run_review_packaging_agent(state, repair=False)
+    save_state_to_db(SESSION_ID, state)
+    return {"state": state}

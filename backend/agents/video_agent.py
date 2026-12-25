@@ -52,7 +52,7 @@ def draw_subtitle_on_frame(frame, text, day_topic):
         
     # 1. Draw top topic banner
     draw.rectangle([0, 0, width, 180], fill=(44, 24, 16, 200)) # Dark brown banner
-    draw.text((width // 2, 90), f"Brew & Bloom | {day_topic}", fill=(245, 235, 224), font=font_title, anchor="mm", align="center")
+    draw.text((width // 2, 90), day_topic, fill=(245, 235, 224), font=font_title, anchor="mm", align="center")
     
     # 2. Draw bottom subtitle background box
     draw.rectangle([50, height - 350, width - 50, height - 100], fill=(26, 26, 26, 180)) # Translucent black box
@@ -106,7 +106,8 @@ def run_video_agent(state: AgentState) -> AgentState:
     config = state["config"]
     
     brand_voice = strategy.get("tone", "Cozy and warm")
-    business_name = config.get("business", {}).get("name", "Brew & Bloom Cafe")
+    biz = state["business_details"]
+    issues = []
     
     # Process "reel" formats
     days_to_process = [d for d in content_plan.get("days", []) if d.get("format") == "reel"]
@@ -136,19 +137,23 @@ def run_video_agent(state: AgentState) -> AgentState:
         voiceover_text = reel_creative.get("voiceover_text", day_data["hook"])
             
         # Fallback values if API fails or returned empty
+        audio_duration = 0
+        if not scene_plan or not reel_creative.get("voiceover_text"):
+            issues.append(f"Day {day_num}: using a draft storyboard")
         if not scene_plan:
+            voiceover_text = f"{day_data['hook']} {biz['name']}. {biz['usp']}. {day_data['cta']}."
             scene_plan = [
                 {
                     "scene": 1, 
-                    "description": f"Cozy cafe setup, {day_data.get('topic', 'specialty coffee')}, {brand_voice} mood, cinematic lighting", 
+                    "description": f"{biz['category']}, {biz['usp']}, {day_data['topic']}, {brand_voice} mood, cinematic lighting",
                     "duration_sec": 7.0, 
-                    "subtitle": day_data.get("hook", "Welcome to Brew & Bloom Café!")
+                    "subtitle": day_data.get("hook", biz["name"])
                 },
                 {
                     "scene": 2, 
-                    "description": f"Close up of {day_data.get('content_idea', 'fresh in-house bakes')}, photorealistic, vertical format", 
+                    "description": f"Close up of {day_data.get('content_idea', 'product details')}, photorealistic, vertical format",
                     "duration_sec": 8.0, 
-                    "subtitle": day_data.get("content_idea", "Handcrafted for you daily.")
+                    "subtitle": day_data.get("content_idea", "Discover more.")
                 }
             ]
         if not voiceover_text:
@@ -189,6 +194,7 @@ def run_video_agent(state: AgentState) -> AgentState:
         except Exception as tts_err:
             logger.error(f"Failed to synthesize voiceover with edge-tts: {tts_err}")
             audio_clip = None
+            issues.append(f"Day {day_num}: voiceover unavailable")
             
         # 3. Generate individual images for each scene
         scene_clips = []
@@ -199,14 +205,14 @@ def run_video_agent(state: AgentState) -> AgentState:
         num_scenes = len(scene_plan)
         overlap = 0.5 if num_scenes > 1 else 0.0
         total_overlap = (num_scenes - 1) * overlap
-        target_duration_sum = audio_duration + total_overlap
+        target_duration_sum = max(15.0, audio_duration) + total_overlap
         original_duration_sum = sum(s.get("duration_sec", 5.0) for s in scene_plan)
         if original_duration_sum == 0:
             original_duration_sum = 10.0
             
         for scene in scene_plan:
             scene_num = scene.get("scene", 1)
-            raw_prompt = scene.get("image_prompt") or scene.get("description", "Aesthetic cafe")
+            raw_prompt = scene.get("image_prompt") or scene.get("description", biz["category"])
             subtitle_text = scene.get("subtitle", scene.get("description", ""))
             
             # Proportional scene duration adjustment
@@ -218,20 +224,15 @@ def run_video_agent(state: AgentState) -> AgentState:
             scene_img_path = os.path.join(outputs_dir, f"day_{day_num}_scene_{scene_num}.png")
             temp_image_paths.append(scene_img_path)
             
-            # Boost with cinematic café food videography style keywords
-            boosted_scene_prompt = raw_prompt
-            if "photorealistic" not in boosted_scene_prompt.lower():
-                boosted_scene_prompt += ", photorealistic, professional cinematic food videography, cozy warm cafe mood, warm lighting, depth of field, 8k resolution"
-            else:
-                boosted_scene_prompt += ", professional cinematic food videography, cozy warm cafe bokeh, depth of field"
-                
+            boosted_scene_prompt = f"{raw_prompt}, {brand_voice}, vertical cinematic shot, no text"
             # Render visual background using optimized prompt
             success = img_generator.generate(boosted_scene_prompt, (1080, 1920), scene_img_path)
             
             if not success:
                 logger.warning(f"Failed to generate background for Day {day_num} Scene {scene_num}. Resorting to local PIL backdrop.")
-                fallback = LocalFallbackImageGenerator()
-                fallback.generate(raw_prompt, (1080, 1920), scene_img_path)
+                issues.append(f"Day {day_num} scene {scene_num}: local preview " + getattr(img_generator.generator, "error", ""))
+                fallback = LocalFallbackImageGenerator(biz)
+                fallback.generate(subtitle_text or raw_prompt, (1080, 1920), scene_img_path)
                 
             # Compile scene clip
             try:
@@ -245,6 +246,7 @@ def run_video_agent(state: AgentState) -> AgentState:
                 
                 scene_clips.append(clip)
             except Exception as clip_err:
+                issues.append(f"Scene {scene_num} could not be rendered")
                 logger.error(f"Error compiling scene clip {scene_num}: {clip_err}")
                 
         # 4. Compile Reel using MoviePy Composite
@@ -313,7 +315,9 @@ def run_video_agent(state: AgentState) -> AgentState:
                 
             except Exception as video_err:
                 logger.error(f"MoviePy multi-scene compilation failed: {video_err}")
+                issues.append(f"Day {day_num}: rendering failed")
                 state["errors"].append(f"VideoAgent MoviePy failure: {str(video_err)}")
+                continue
                 
         # Clean up temporary scene background images to keep directory clean
         for temp_img in temp_image_paths:
@@ -323,6 +327,9 @@ def run_video_agent(state: AgentState) -> AgentState:
                 except Exception:
                     pass
                     
+        if not scene_clips or not os.path.isfile(video_path):
+            issues.append(f"Day {day_num}: video missing")
+            continue
         reels_results.append({
             "day": day_num,
             "script": script,
@@ -337,7 +344,7 @@ def run_video_agent(state: AgentState) -> AgentState:
     state["reels"] = reels_results
     state["execution_logs"].append({
         "agent": "VideoAgent",
-        "status": "success",
-        "message": f"Generated {len(reels_results)} reels successfully."
+        "status": "failed" if issues or len(reels_results) != 2 else "success",
+        "message": "; ".join(issues) or f"Generated {len(reels_results)} reels successfully."
     })
     return state

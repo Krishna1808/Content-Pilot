@@ -39,6 +39,11 @@ def run_content_planner_agent(state: AgentState) -> AgentState:
             if posts_count != 5 or reels_count != 2:
                 raise ValueError(f"Plan must contain exactly 5 posts and 2 reels, but got {posts_count} posts and {reels_count} reels.")
                 
+            if sorted(d["day"] for d in days) != list(range(1, 8)):
+                raise ValueError("Expected unique days 1 through 7")
+            for day in days:
+                if not all(day.get(key) for key in ("hook", "topic", "content_idea")):
+                    raise ValueError("Incomplete calendar entry")
             state["content_plan"] = result_json
             state["execution_logs"].append({
                 "agent": "ContentPlannerAgent",
@@ -49,26 +54,28 @@ def run_content_planner_agent(state: AgentState) -> AgentState:
             
         except Exception as e:
             logger.warning(f"Validation failed (attempt {attempt + 1}): {e}")
-            if attempt == 2:
-                # Absolute fallback if all attempts fail
-                logger.error("Content planning failed validation after 3 attempts. Writing safe fallback calendar.")
-                state["errors"].append(f"ContentPlannerAgent fallback triggered: {str(e)}")
-                state["content_plan"] = {
-                    "days": [
-                        {"day": 1, "format": "post", "topic": "Cozy Monsoon Welcomes", "hook": "Rainy day comfort inside.", "content_idea": "Show café window seat.", "caption_direction": "Highlight warm lights.", "cta": "Visit us in KP", "business_insight": "Monsoon aesthetics drive traffic"},
-                        {"day": 2, "format": "post", "topic": "Monsoon Specials Menu", "hook": "Introducing our Spiced Cardamom Latte.", "content_idea": "Latte photo.", "caption_direction": "Feature rich spices.", "cta": "Try it today", "business_insight": "Menu launch anchor"},
-                        {"day": 3, "format": "reel", "topic": "Brewing the Perfect Cardamom Latte", "hook": "This is how we pour comfort.", "content_idea": "Pouring espresso over milk.", "caption_direction": "Visual sensory coffee prep.", "cta": "Save this reel", "business_insight": "Reels expand reach"},
-                        {"day": 4, "format": "post", "topic": "Work-From-Cafe Spaces", "hook": "Need a rainy day workspace?", "content_idea": "Freelancer desk setup.", "caption_direction": "Highlight fast Wi-Fi and power outlets.", "cta": "Book a table", "business_insight": "Targeting remote workers"},
-                        {"day": 5, "format": "post", "topic": "Fresh In-House Bakes", "hook": "Fresh bakes just out of the oven.", "content_idea": "Croissants tray.", "caption_direction": "Baking process.", "cta": "Pair with coffee", "business_insight": "Cross-selling food"},
-                        {"day": 6, "format": "reel", "topic": "Monsoon Vibe Tour", "hook": "Your ultimate cozy spot in KP.", "content_idea": "Tour of cozy lighting and music.", "caption_direction": "Aesthetic cafe tour.", "cta": "Share with a friend", "business_insight": "Ambience is a major decision factor"},
-                        {"day": 7, "format": "post", "topic": "Weekend Cozy Reservations", "hook": "Make your weekend cozy.", "content_idea": "Café reservation setups.", "caption_direction": "Weekend menu slots.", "cta": "Reserve online", "business_insight": "Weekend footfall focus"}
-                    ]
-                }
-                state["execution_logs"].append({
-                    "agent": "ContentPlannerAgent",
-                    "status": "success",
-                    "message": "Generated fallback 7-day content calendar."
-                })
-                
-    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "ContentPlannerAgent", "HF Business LLM", 0.0)
+            if attempt == 2 or "is not set" in str(e):
+                biz = state["business_details"]
+                name, product = biz["name"], biz["usp"]
+                audience = strategy["target_audience"]
+                ideas = [
+                    ("Introduction", f"Meet {name}", product),
+                    ("A closer look", "What makes it different?", product),
+                    ("In use", f"How would you use {product}?", f"Show {product} in use"),
+                    ("Community", f"A question for {audience}", "What would you like to know?"),
+                    ("Behind the scenes", f"Inside {name}", f"Focus on one detail of {product}"),
+                    ("Everyday moments", f"Where does {product} fit in your day?", product),
+                    ("Enquiries", f"Curious about {name}?", product),
+                ]
+                state["content_plan"] = {"days": [
+                    dict(day=i, format="reel" if i in (3, 6) else "post",
+                         topic=topic, hook=hook, content_idea=idea,
+                         caption_direction=strategy["tone"],
+                         cta="Message us for details" if i == 7 else "Share your thoughts",
+                         business_insight=strategy["objective"])
+                    for i, (topic, hook, idea) in enumerate(ideas, 1)
+                ]}
+                state["execution_logs"].append(dict(agent="ContentPlannerAgent",
+                    status="failed", message=f"Using a draft calendar from the profile. {e}"))
+                break
     return state

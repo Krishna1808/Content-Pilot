@@ -1,5 +1,9 @@
 import os
+from services.studio import inspect_posts
+from PIL import Image
+from moviepy.video.io.ffmpeg_reader import ffmpeg_parse_infos
 import csv
+import re
 import json
 import logging
 from agents.state_model import AgentState
@@ -9,7 +13,27 @@ from services.llm_client import LLMClient
 
 logger = logging.getLogger("ContentPilot.ReviewPackagingAgent")
 
-def run_review_packaging_agent(state: AgentState) -> AgentState:
+def unverified_claims(state):
+    """Flag high-risk wording for manual review even when the LLM approves."""
+    business = state["business_details"]
+    supplied = " ".join(str(business.get(k, "")) for k in
+                        ("brief", "usp", "name", "category", "location")).casefold()
+    pattern = re.compile(
+        r"\b(?:only\s+\d+|\d+\s+(?:units?\s+)?(?:left|remaining)|"
+        r"archival|acid[- ]free|guaranteed|forever|last chance)\b|"
+        r"\d+%|[“\"][^”\"]{24,}[”\"]", re.IGNORECASE)
+    for item in (state.get("posts") or []) + (state.get("reels") or []):
+        text = " ".join(str(item.get(k, "")) for k in
+                        ("caption", "image_prompt", "script", "voiceover_text"))
+        brief = item.get("creative_brief") or {}
+        text += " " + " ".join(brief.get(k, "") for k in ("headline", "cta"))
+        for match in pattern.finditer(text):
+            phrase = match.group()
+            if phrase.casefold() not in supplied:
+                yield f"Day {item['day']}: verify {phrase}"
+
+
+def run_review_packaging_agent(state: AgentState, repair=True) -> AgentState:
     logger.info("Starting Review & Packaging Agent...")
     posts = state.get("posts", [])
     reels = state.get("reels", [])
@@ -20,6 +44,16 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
     # 1. Run Automated Quality Checks
     checks = []
     
+    for log in state["execution_logs"]:
+        if log["status"] != "success" and log["agent"] != "ReviewPackagingAgent":
+            checks.append(dict(item=log["agent"], status="flag", note=log["message"]))
+    for error in state["errors"]:
+        if not any(error.startswith(c["item"]) for c in checks):
+            checks.append(dict(item="Generation error", status="flag", note=error))
+
+    for note in sorted(set(unverified_claims(state))):
+        checks.append(dict(item="Unverified wording", status="flag", note=note))
+
     # Verify exact count
     total_posts = len(posts)
     total_reels = len(reels)
@@ -34,18 +68,23 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
         checks.append({"item": "Reel Count", "status": "flag", "note": f"Expected 2 reels, got {total_reels}."})
 
     # Verify post image dimensions and caption details
+    valid_images = []
     for post in posts:
         day = post["day"]
         caption = post["caption"]
         hashtags = post["hashtags"]
         img_path = post["image_file_path"]
         
-        # Check image exists and format
-        if os.path.exists(img_path):
-            checks.append({"item": f"Day {day} Post Image File", "status": "pass", "note": f"Image generated successfully at {img_path}"})
-        else:
-            checks.append({"item": f"Day {day} Post Image File", "status": "flag", "note": f"Image file not found at {img_path}"})
-            
+        try:
+            with Image.open(img_path) as image:
+                if image.size != (1080, 1350) or image.format != "PNG":
+                    raise ValueError("Expected a 1080 × 1350 PNG")
+                image.load()
+            valid_images.append(post)
+            checks.append(dict(item=f"Day {day} Post Image File", status="pass", note="1080 × 1350 PNG"))
+        except (OSError, ValueError) as exc:
+            checks.append(dict(item=f"Day {day} Post Image File", status="flag", note=str(exc)))
+
         # Caption length warning (ideal is ~300 chars, visible before cutoff is 125-150)
         cap_len = len(caption)
         if cap_len >= 50 and cap_len <= 400:
@@ -60,22 +99,27 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
         else:
             checks.append({"item": f"Day {day} Hashtag Count", "status": "flag", "note": f"Hashtag count is {tag_count} (specification suggests 5-8)."})
 
+    checks.extend(inspect_posts(state, valid_images, repair))
+
     # Verify reel video files
     for reel in reels:
         day = reel["day"]
         vid_path = reel["video_file_path"]
         
-        if os.path.exists(vid_path):
-            checks.append({"item": f"Day {day} Reel Video File", "status": "pass", "note": f"Reel generated successfully at {vid_path}"})
-        else:
-            checks.append({"item": f"Day {day} Reel Video File", "status": "flag", "note": f"Video file not found at {vid_path}"})
+        try:
+            info = ffmpeg_parse_infos(vid_path)
+            if list(info.get("video_size", [])) != [1080, 1920] or info.get("duration", 0) < 14.95 or not info.get("audio_found"):
+                raise ValueError("Expected 1080 × 1920, at least 15 seconds and audio")
+            checks.append(dict(item=f"Day {day} Reel Video File", status="pass", note="Duration, dimensions and audio verified"))
+        except Exception as exc:
+            checks.append(dict(item=f"Day {day} Reel Video File", status="flag", note=str(exc)))
 
     # 2. Run LLM Compliance Checks (Unsupported Claims Guard)
     system_prompt = load_template("review", "system")
     
     # Prepare details for the LLM review
-    facts = business_analysis.get("facts", [])
-    posts_payload = [{"day": p["day"], "caption": p["caption"]} for p in posts]
+    facts = [*business_analysis.get("facts", []), state["business_details"].get("brief", "")]
+    posts_payload = [{"day": p["day"], "caption": p["caption"], "poster": p.get("creative_brief")} for p in posts]
     reels_payload = [{"day": r["day"], "script": r["script"], "voiceover": r["voiceover_text"]} for r in reels]
     
     user_prompt = load_template("review", "user",
@@ -93,15 +137,22 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
+        if result_json.get("ready_for_export") is not True or not result_json.get("checks"):
+            ready_for_export = False
+            checks.append(dict(item="AI review", status="flag", note="No affirmative review."))
         unsupported_claims = result_json.get("unsupported_claims_flagged", [])
         if unsupported_claims:
             ready_for_export = False
         
+        if not isinstance(result_json.get("unsupported_claims_flagged"), list):
+            raise ValueError("Incomplete claim review")
         # Merge LLM-detected checks
         llm_checks = result_json.get("checks", [])
         for c in llm_checks:
+            if not isinstance(c, dict) or c.get("status") not in ("pass", "flag"):
+                raise ValueError("Invalid review check")
             checks.append(c)
-            if c.get("status") == "flag":
+            if c.get("status") != "pass":
                 ready_for_export = False
                 
     except Exception as e:
@@ -116,7 +167,7 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
     }
     
     # Log review call spend (₹0)
-    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "ReviewPackagingAgent", "HF Creative LLM", 0.0)
+    state["spend_log"] = llm_helper.log_spend(state["spend_log"], "ReviewPackagingAgent", "Creative LLM", 0.0)
     
     # 3. Export Spend Log CSV
     spend_log_file = config.get("paths", {}).get("spend_log", "outputs/spend_log.csv")
@@ -134,6 +185,8 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
                 ])
         logger.info(f"Spend log written to {spend_log_file}")
     except Exception as e:
+        state["review_report"]["ready_for_export"] = False
+        checks.append(dict(item="Packaging", status="flag", note=str(e)))
         logger.error(f"Failed writing spend log csv: {e}")
         
     # 4. Generate README.md (Skipped per user request - submitted separately)
@@ -141,30 +194,27 @@ def run_review_packaging_agent(state: AgentState) -> AgentState:
         
     # 5. Write state files to outputs for traceability
     try:
-        os.makedirs("outputs/source_pack", exist_ok=True)
-        os.makedirs("outputs/analysis", exist_ok=True)
-        os.makedirs("outputs/strategy", exist_ok=True)
-        os.makedirs("outputs/content_plan", exist_ok=True)
-        os.makedirs("outputs/logs", exist_ok=True)
-        
-        with open("outputs/source_pack/source_pack.json", "w", encoding="utf-8") as f:
-            json.dump(state["source_pack"], f, indent=2)
-        with open("outputs/analysis/analysis.json", "w", encoding="utf-8") as f:
-            json.dump(state["business_analysis"], f, indent=2)
-        with open("outputs/strategy/strategy.json", "w", encoding="utf-8") as f:
-            json.dump(state["strategy"], f, indent=2)
-        with open("outputs/content_plan/content_plan.json", "w", encoding="utf-8") as f:
-            json.dump(state["content_plan"], f, indent=2)
-        with open("outputs/logs/execution_trace.json", "w", encoding="utf-8") as f:
-            json.dump(state["execution_logs"], f, indent=2)
-            
+        paths = config["paths"]
+        for folder, key, filename in [
+            ("source_pack", "source_pack", "source_pack"),
+            ("analysis", "business_analysis", "analysis"),
+            ("strategy", "strategy", "strategy"),
+            ("content_plan", "content_plan", "content_plan"),
+            ("logs", "execution_logs", "execution_trace"),
+        ]:
+            directory = paths.get(folder, f"outputs/{folder}")
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, filename + ".json"), "w", encoding="utf-8") as f:
+                json.dump(state[key], f, indent=2)
     except Exception as e:
+        state["review_report"]["ready_for_export"] = False
+        checks.append(dict(item="Packaging", status="flag", note=str(e)))
         logger.error(f"Failed writing state outputs: {e}")
 
     state["execution_logs"].append({
         "agent": "ReviewPackagingAgent",
-        "status": "success",
-        "message": "Reviewed all assets, generated spend log, README, and packaged deliverables successfully."
+        "status": "success" if state["review_report"]["ready_for_export"] else "failed",
+        "message": "Ready for export." if state["review_report"]["ready_for_export"] else "Review required. ZIP export blocked."
     })
     
     return state

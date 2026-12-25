@@ -1,3 +1,4 @@
+from contextlib import closing
 import os
 import json
 import sqlite3
@@ -42,8 +43,36 @@ def save_state_to_db(session_id: str, state: AgentState):
         "INSERT OR REPLACE INTO workflow_state (id, state_json) VALUES (?, ?)",
         (session_id, state_json)
     )
+    if state.get("campaign_id"):
+        cursor.execute(
+            "INSERT OR REPLACE INTO workflow_state (id, state_json) VALUES (?, ?)",
+            ("campaign:" + state["campaign_id"], state_json),
+        )
     conn.commit()
     conn.close()
+
+
+def list_campaigns():
+    init_db()
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        rows = db.execute("SELECT state_json FROM workflow_state WHERE id LIKE 'campaign:%'")
+        results = []
+        for (payload,) in rows:
+            state = json.loads(payload)
+            business = state["business_details"]
+            report = state.get("review_report")
+            status = "Strategy" if state.get("strategy") else "Brief"
+            if report:
+                status = "Ready" if report.get("ready_for_export") else "Needs review"
+            results.append({
+                "id": state["campaign_id"], "name": state["campaign_name"],
+                "created": state["created_at"], "brand": business["name"],
+                "brand_id": business.get("id") or business["name"],
+                "status": status, "posts": len(state.get("posts") or []),
+                "reels": len(state.get("reels") or []),
+            })
+    return sorted(results, key=lambda row: row["created"], reverse=True)
+
 
 def load_state_from_db(session_id: str) -> Optional[AgentState]:
     init_db()

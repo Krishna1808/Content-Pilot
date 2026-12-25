@@ -48,6 +48,9 @@ class PollinationsImageGenerator(ImageGenerator):
                         f.write(response.content)
                     logger.info(f"Pollinations AI image successfully saved to: {filepath}")
                     return True
+                elif response.status_code in (400, 401, 402, 403, 404):
+                    logger.warning("Pollinations refused request (%s)", response.status_code)
+                    return False
                 elif response.status_code == 429:
                     logger.warning(f"Pollinations AI returned 429 (Rate Limit). Retrying in {delay}s...")
                 else:
@@ -55,7 +58,8 @@ class PollinationsImageGenerator(ImageGenerator):
             except Exception as e:
                 logger.error(f"Pollinations AI request failed: {e}. Retrying in {delay}s...")
             
-            time.sleep(delay)
+            if attempt + 1 < max_retries:
+                time.sleep(delay)
             delay += 2.0
             
         return False
@@ -137,114 +141,71 @@ class LocalFallbackImageGenerator(ImageGenerator):
                     pass
         return ImageFont.load_default()
 
-    def _draw_centered(self, draw: ImageDraw.ImageDraw, y: int, text: str,
-                       font: ImageFont.ImageFont, fill: tuple, width: int):
-        """Draw text horizontally centered at y using textbbox (no anchor needed)."""
+    def __init__(self, brand=None):
+        self.brand = brand or {}
+
+    def generate(self, prompt, size, filepath):
+        import textwrap
+        import re
+        color = self.brand.get("color", "")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            color = "#5c6f59"
+        width, height = size
+        image = Image.new("RGB", size, "#faf5ea")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((60, 60, width-60, height-60), outline=color, width=6)
+        draw.ellipse((width//2-60, 155, width//2+60, 275), fill=color)
+        for label, y, size_px, lines in [
+            (self.brand.get("name", "Content Pilot"), .29, 58, 2),
+            (prompt, .54, 43, 6),
+            (self.brand.get("location", ""), .78, 32, 2),
+            ("D R A F T", .90, 26, 1),
+        ]:
+            text = "\n".join(textwrap.wrap(label, width=int(1260/size_px),
+                                max_lines=lines, placeholder="…"))
+            font = self._get_font(size_px)
+            while draw.multiline_textbbox((0, 0), text, font=font)[2] > width-180 and size_px > 14:
+                size_px -= 2
+                font = self._get_font(size_px)
+            draw.multiline_text((width//2, int(height*y)), text, anchor="mm",
+                                align="center", fill="#392c24", font=font, spacing=12)
+        image.save(filepath, "PNG")
+        return True
+
+
+class CloudflareImageGenerator(ImageGenerator):
+    def __init__(self):
+        self.error = ""
+
+    def generate(self, prompt, size, filepath):
+        import base64
+        import io
+        import re
+        import requests
+        account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+        if not re.fullmatch("[a-fA-F0-9]{32}", account) or not token:
+            self.error = "Cloudflare credentials incomplete"
+            return False
+        if self.error:
+            return False
+        url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
         try:
-            bbox = draw.textbbox((0, 0), text, font=font)
-            text_w = bbox[2] - bbox[0]
-            x = (width - text_w) // 2
-        except Exception:
-            x = width // 4  # rough fallback
-        draw.text((x, y), text, fill=fill, font=font)
-
-    def generate(self, prompt: str, size: tuple, filepath: str) -> bool:
-        logger.info(f"Generating local fallback aesthetic card ({size[0]}x{size[1]})...")
-        try:
-            width, height = size
-            cx = width // 2  # horizontal center
-
-            # ── Background ──────────────────────────────────────────────
-            img = Image.new("RGB", (width, height), color=(18, 10, 5))
-            draw = ImageDraw.Draw(img)
-
-            # Warm layered bands (faux gradient)
-            draw.rectangle([0, 0, width, int(height * 0.38)], fill=(34, 17, 8))
-            draw.rectangle([0, int(height * 0.62), width, height], fill=(12, 6, 2))
-
-            # ── Gold double border ───────────────────────────────────────
-            m = int(width * 0.045)
-            draw.rectangle([m, m, width - m, height - m],
-                           outline=(185, 145, 75), width=3)
-            draw.rectangle([m + 10, m + 10, width - m - 10, height - m - 10],
-                           outline=(185, 145, 75), width=1)
-
-            # ── Drawn coffee cup (pure shapes, no emoji) ─────────────────
-            cup_y = int(height * 0.12)
-            cup_w, cup_h = int(width * 0.18), int(height * 0.14)
-            cup_x = cx - cup_w // 2
-
-            # Cup body (rounded rect approximated with ellipse + rect)
-            draw.rounded_rectangle(
-                [cup_x, cup_y, cup_x + cup_w, cup_y + cup_h],
-                radius=int(cup_w * 0.15),
-                fill=(185, 145, 75)
-            )
-            # Cup handle (arc-like oval)
-            handle_x = cup_x + cup_w - int(cup_w * 0.08)
-            handle_y = cup_y + int(cup_h * 0.2)
-            draw.ellipse(
-                [handle_x, handle_y,
-                 handle_x + int(cup_w * 0.35), handle_y + int(cup_h * 0.55)],
-                outline=(185, 145, 75), width=int(width * 0.012), fill=None
-            )
-            # Saucer
-            saucer_y = cup_y + cup_h + int(height * 0.006)
-            saucer_w = int(cup_w * 1.3)
-            draw.ellipse(
-                [cx - saucer_w // 2, saucer_y,
-                 cx + saucer_w // 2, saucer_y + int(height * 0.022)],
-                fill=(160, 120, 55)
-            )
-            # Steam wisps (simple vertical strokes)
-            steam_h = int(height * 0.055)
-            for sx_offset in [-int(cup_w * 0.22), 0, int(cup_w * 0.22)]:
-                sx = cx + sx_offset
-                sy_bot = cup_y - int(height * 0.008)
-                sy_top = sy_bot - steam_h
-                draw.line([(sx, sy_bot), (sx, sy_top)],
-                          fill=(185, 145, 75), width=int(width * 0.007))
-
-            # ── Fonts ────────────────────────────────────────────────────
-            font_brand = self._get_font(int(width * 0.072))
-            font_sub   = self._get_font(int(width * 0.040))
-            font_tag   = self._get_font(int(width * 0.028))
-
-            # ── Brand name ───────────────────────────────────────────────
-            brand_y = int(height * 0.38)
-            self._draw_centered(draw, brand_y, "Brew & Bloom Cafe",
-                                font_brand, (240, 225, 190), width)
-
-            # ── Gold divider ─────────────────────────────────────────────
-            div_y = int(height * 0.52)
-            pad = int(width * 0.18)
-            draw.line([(pad, div_y), (width - pad, div_y)],
-                      fill=(185, 145, 75), width=1)
-
-            # ── Prompt excerpt ───────────────────────────────────────────
-            raw = prompt.split(",")[0].strip()
-            desc = (raw[:52] + "...") if len(raw) > 52 else raw
-            self._draw_centered(draw, int(height * 0.56), desc,
-                                font_sub, (195, 160, 105), width)
-
-            # ── Location tagline ─────────────────────────────────────────
-            self._draw_centered(draw, int(height * 0.70),
-                                "Koregaon Park  |  Pune, Maharashtra",
-                                font_tag, (130, 100, 60), width)
-
-            # ── Decorative corner dots ───────────────────────────────────
-            dot_r = int(width * 0.012)
-            for dx, dy in [(m + 28, m + 28), (width - m - 28, m + 28),
-                           (m + 28, height - m - 28), (width - m - 28, height - m - 28)]:
-                draw.ellipse([dx - dot_r, dy - dot_r, dx + dot_r, dy + dot_r],
-                             fill=(185, 145, 75))
-
-            os.makedirs(os.path.dirname(filepath), exist_ok=True)
-            img.save(filepath, "PNG")
-            logger.info(f"Local fallback card written to: {filepath}")
+            reply = requests.post(url, headers={"Authorization": "Bearer " + token},
+                                  json={"prompt": prompt[:2000], "steps": 4},
+                                  timeout=60, allow_redirects=False)
+            if reply.status_code != 200:
+                self.error = f"Cloudflare HTTP {reply.status_code}"
+                logger.warning(self.error)
+                return False
+            data = reply.content
+            if "json" in reply.headers.get("Content-Type", ""):
+                data = base64.b64decode(reply.json()["result"]["image"], validate=True)
+            with Image.open(io.BytesIO(data)) as image:
+                image.save(filepath, "PNG")
             return True
-        except Exception as e:
-            logger.error(f"Failed to generate local fallback image: {e}")
+        except Exception as exc:
+            logger.warning("Cloudflare image generation failed (%s)", type(exc).__name__)
             return False
 
 
@@ -255,8 +216,10 @@ def get_image_generator(config: dict) -> ImageGenerator:
     model_id = settings.get("image_model", "black-forest-labs/FLUX.1-schnell")
     inference_provider = settings.get("hf_image_inference_provider", "fal-ai")
     
+    if provider != "local" and (provider == "cloudflare" or os.getenv("CLOUDFLARE_API_TOKEN")):
+        return CloudflareImageGenerator()
     if provider == "huggingface":
         return HuggingFaceImageGenerator(model_id=model_id, provider=inference_provider)
     else:
         logger.info("Defaulting to local fallback image generator.")
-        return LocalFallbackImageGenerator()
+        return LocalFallbackImageGenerator(config.get("business"))

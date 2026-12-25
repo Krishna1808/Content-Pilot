@@ -8,6 +8,7 @@ import time
 from typing import Any, Dict, Optional
 
 import yaml
+import requests
 from dotenv import load_dotenv
 from huggingface_hub import InferenceClient
 
@@ -19,7 +20,7 @@ _REQUEST_LOCK = threading.Lock()
 
 
 class LLMClient:
-    """Hugging Face-backed chat LLM client with JSON parsing, cache, and retries."""
+    """Groq or Hugging Face-backed chat LLM client with JSON parsing, cache, and retries."""
 
     def __init__(self, role: str, config: Optional[Dict[str, Any]] = None):
         self.role = role
@@ -36,6 +37,12 @@ class LLMClient:
         else:
             raise ValueError(f"Unknown LLM role: {role}")
 
+        self.direct_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
+        if self.direct_groq:
+            self.api_key = os.environ["GROQ_API_KEY"].strip()
+            self.provider = "groq-direct"
+            default = "openai/gpt-oss-120b" if role == "business" else "openai/gpt-oss-20b"
+            self.model = settings.get(f"groq_{role}_model", default)
         self.timeout = settings.get("hf_llm_timeout_sec", 60)
         self.delay_sec = settings.get("hf_llm_delay_sec", 1.0)
         self.use_cache = settings.get("use_cache", True)
@@ -86,7 +93,7 @@ class LLMClient:
         if self.use_cache:
             cached = self._get_cached(cache_key)
             if cached:
-                logger.info(f"{agent_name}: HF LLM cache hit ({self.role}).")
+                logger.info(f"{agent_name}: LLM cache hit ({self.role}).")
                 return cached
 
         retry_delay = 1.0
@@ -97,38 +104,73 @@ class LLMClient:
                     time.sleep(self.delay_sec)
                 with _REQUEST_LOCK:
                     logger.info(
-                        f"{agent_name}: HF LLM call via {self.provider}/{self.model} "
+                        f"{agent_name}: LLM call via {self.provider}/{self.model} "
                         f"[{attempt + 1}/{max_retries}]"
                     )
-                    client_kwargs = {
-                        "api_key": self.api_key,
-                        "timeout": self.timeout,
-                    }
-                    if self.provider and self.provider.strip().lower() != "none":
-                        client_kwargs["provider"] = self.provider
-                    client = InferenceClient(**client_kwargs)
-                    response = client.chat_completion(
-                        messages=[
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        model=self.model,
-                        max_tokens=1800,
-                        temperature=0.4,
-                    )
-                content = response.choices[0].message.content.strip()
+                    if self.direct_groq:
+                        content = self._groq(system_prompt, user_prompt)
+                    else:
+                        client_kwargs = {
+                            "api_key": self.api_key,
+                            "timeout": self.timeout,
+                        }
+                        if self.provider and self.provider.strip().lower() != "none":
+                            client_kwargs["provider"] = self.provider
+                        client = InferenceClient(**client_kwargs)
+                        response = client.chat_completion(
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                            model=self.model,
+                            max_tokens=1800,
+                            temperature=0.4,
+                        )
+                        content = response.choices[0].message.content.strip()
+                if not content:
+                    raise ValueError("Empty model response")
                 if self.use_cache:
                     self._save_cached(cache_key, content)
                 return content
             except Exception as exc:
+                if isinstance(exc, PermissionError):
+                    raise
                 last_error = exc
                 err = str(exc).lower()
                 if "model not supported by provider" in err or "bad request" in err:
                     break
-                logger.warning(f"{agent_name}: HF LLM call failed: {exc}. Retrying in {retry_delay:.1f}s")
+                if attempt + 1 >= max_retries:
+                    break
+                retry_delay = max(retry_delay, getattr(exc, "delay", 0))
+                logger.warning(f"{agent_name}: LLM call failed: {exc}. Retrying in {retry_delay:.1f}s")
                 time.sleep(retry_delay)
                 retry_delay *= 2.0
-        raise RuntimeError(f"{agent_name}: HF LLM call failed after retries: {last_error}")
+        raise RuntimeError(f"{agent_name}: LLM call failed after retries: {last_error}")
+
+    def _groq(self, system_prompt, user_prompt):
+        try:
+            response = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": "Bearer " + self.api_key},
+                json={"model": self.model,
+                      "messages": [{"role": "system", "content": system_prompt},
+                                   {"role": "user", "content": user_prompt}],
+                      "response_format": {"type": "json_object"},
+                      "reasoning_effort": "low", "temperature": 0.4,
+                      "max_completion_tokens": 4096},
+                timeout=self.timeout, allow_redirects=False)
+        except requests.RequestException:
+            raise RuntimeError("Groq network error") from None
+        code = response.status_code
+        if code == 429:
+            error = RuntimeError("Groq rate limit (429)")
+            error.delay = min(65, int(float(response.headers.get("retry-after", "30"))) + 1)
+            raise error
+        if code in (401, 403):
+            raise PermissionError(f"Groq authentication failed ({code})")
+        if code != 200:
+            raise RuntimeError(f"Groq HTTP {code}")
+        return response.json()["choices"][0]["message"]["content"].strip()
 
     def _cache_key(self, agent_name: str, system_prompt: str, user_prompt: str) -> str:
         raw = f"{self.role}|{self.provider}|{self.model}|{agent_name}|{system_prompt}|{user_prompt}"
@@ -146,20 +188,10 @@ class LLMClient:
         if start != -1 and end != -1 and end > start:
             cleaned = cleaned[start : end + 1]
             
-        try:
-            return json.loads(cleaned)
-        except Exception:
-            import json_repair
-            try:
-                repaired = json_repair.repair_json(cleaned, return_objects=True)
-                if isinstance(repaired, dict):
-                    return repaired
-                if isinstance(repaired, str):
-                    import json
-                    return json.loads(repaired)
-            except Exception as e:
-                logger.error(f"json-repair failed: {e}")
-            raise
+        result = json.loads(cleaned)
+        if not isinstance(result, dict):
+            raise ValueError("Expected a JSON object")
+        return result
 
     @staticmethod
     def _load_config() -> Dict[str, Any]:
