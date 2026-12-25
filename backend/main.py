@@ -1,6 +1,7 @@
 import os
 import logging
 import threading
+from services.usage import tracked
 import yaml
 import json
 from datetime import datetime, timezone
@@ -231,7 +232,11 @@ def run_phase1(brief: CampaignBrief):
     # Extract details using LLM from natural-language campaign brief
     profile = brief.brand.model_dump(exclude={"logo"}) if brief.brand else None
     context = f"Brand profile: {json.dumps(profile, ensure_ascii=False)}\n" if profile else ""
-    extracted = extract_brief_details(context + brief.prompt, config)
+    state["api_usage"] = {}
+    state.pop("stage_failure", None)
+    state.pop("retry_stage", None)
+    state.pop("resume_stage", None)
+    extracted = tracked(state, extract_brief_details, context + brief.prompt, config)
     
     goal_string = (
         f"Campaign Brief: {brief.prompt}\n\n"
@@ -278,23 +283,50 @@ def run_phase1(brief: CampaignBrief):
     config["paths"].update(outputs_root=root, spend_log=f"{root}/spend_log.csv", readme=f"{root}/README.md")
     config["business"] = biz_details
     state.update(config=config, current_agent="None", next_agent="TrendResearchAgent")
+    return _start_stage(state, "TrendResearchAgent")
+
+
+def _start_stage(state, stage):
+    state["resume_stage"] = stage
+    state.pop("stage_failure", None)
+    # A recheck in progress must not leave an old export decision active.
+    if state.get("review_report"):
+        state["review_report"]["validation_passed"] = False
     save_state_to_db(SESSION_ID, state)
-    
+
     def task():
-        logger.info("Background thread starting Phase 1 pipeline...")
-        wm = WorkflowManager(SESSION_ID, biz_details, config)
-        wm.state = state
-        wm.run_to_feedback_gate()
-        logger.info("Background thread completed Phase 1.")
-        
+        manager = WorkflowManager(SESSION_ID, state["business_details"], state["config"])
+        manager.state = state
+        manager.run_from(stage)
+
     _spawn_thread(task)
     return {"status": "started", "campaign_id": state["campaign_id"]}
+
+
+@app.post("/api/campaign/retry")
+@idle_only
+def retry_campaign(request: CampaignVersion):
+    state = _get_current_state(request.campaign_id, request.revision)
+    stage = state.get("resume_stage")
+    if not stage and state.get("review_report"):
+        stage = "Revalidate"
+    if not stage:
+        raise HTTPException(409, "No failed stage or review to retry.")
+    if stage == "StrategyAgent":
+        state["strategy"] = None
+    elif stage == "BusinessAnalysisAgent":
+        state["business_analysis"] = None
+    state["retry_stage"] = stage
+    return _start_stage(state, stage)
+
 
 @app.post("/api/campaign/approve-phase2")
 @idle_only
 def approve_phase2(approval: StrategyApproval):
     """Save strategy approval and trigger Phase 2 agent workflow (Planner -> Assets -> Review)."""
     state = _get_current_state(approval.campaign_id, approval.revision)
+    if state.get("resume_stage"):
+        raise HTTPException(409, "Resume the unfinished campaign stage first.")
     if not state.get("strategy"):
         raise HTTPException(status_code=400, detail="No strategy found to approve. Please run Phase 1 first.")
         
@@ -304,18 +336,8 @@ def approve_phase2(approval: StrategyApproval):
     state["strategy"]["objective"] = approval.objective
     state["strategy"]["content_pillars"] = approval.content_pillars
     state["strategy"]["tone"] = approval.tone
-    config = state["config"]
-    save_state_to_db(SESSION_ID, state)
-    
-    def task():
-        logger.info("Background thread resuming Phase 2 pipeline...")
-        wm = WorkflowManager(SESSION_ID, state["business_details"], config)
-        wm.state = state
-        wm.resume_from_feedback_gate()
-        logger.info("Background thread completed Phase 2.")
-        
-    _spawn_thread(task)
-    return {"status": "started"}
+    return _start_stage(state, "ContentPlannerAgent")
+
 
 @app.get("/api/campaigns")
 def campaign_history():
@@ -509,7 +531,7 @@ def edit_post(day: int, change: StudioEdit):
 
     state = _get_current_state(change.campaign_id, change.revision)
     post = next((p for p in state.get("posts") or [] if p["day"] == day), None)
-    if (not post or change.campaign_id != state.get("campaign_id")
+    if (state.get("resume_stage") or not post or change.campaign_id != state.get("campaign_id")
             or change.version != post["image_file_path"] or not state.get("review_report")):
         raise HTTPException(409, "Campaign changed or still rendering. Refresh before editing.")
     if change.action not in ("preview", "save", "regenerate", "approve", "unapprove"):
@@ -533,12 +555,25 @@ def edit_post(day: int, change: StudioEdit):
                      framing="subject above center" if change.layout == "cover" else "centered subject")
         preview = BytesIO() if change.action == "preview" else None
         try:
-            updated = candidate(state, post, brief, change.action == "regenerate", preview=preview)
+            prior = post.get("creative_brief") or {}
+            brand = state["business_details"]
+            defaults = dict(layout="cover", typography=brand.get("typography") or "Editorial",
+                            color=brand.get("color") or "#37473a", accent=brand.get("accent") or "#ebd5ac",
+                            headline=brand["name"], cta="Learn more")
+            same_design = all(brief[k] == (prior.get(k) or v) for k, v in defaults.items())
+            caption_only = change.action == "save" and same_design
+            if caption_only:
+                updated = {"approved": False}
+            elif change.action == "preview" and same_design:
+                return FileResponse(post["image_file_path"], media_type="image/png")
+            else:
+                updated = tracked(state, candidate, state, post, brief, change.action == "regenerate", preview=preview)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, "Could not render. Check the photo, logo or text length.") from exc
         if preview is not None:
             return Response(preview.getvalue(), media_type="image/png")
         post.update(updated, caption=change.caption.strip(), accepted_issue="")
-        run_review_packaging_agent(state, repair=False)
+        tracked(state, run_review_packaging_agent, state, repair=False,
+                visual_days=set() if caption_only else {day})
     save_state_to_db(SESSION_ID, state)
     return {"state": state}

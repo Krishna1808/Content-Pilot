@@ -25,12 +25,13 @@ export function CreativeStudio({state, post, onChange}: Props) {
   const [preview, setPreview] = useState("");
   const photo = getAssetUrl(post.image_file_path);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const designChanged = JSON.stringify({...form, caption:initial.caption}) !== JSON.stringify(initial);
   const endpoint = API_BASE_URL + "/api/campaign/posts/" + post.day + "/studio";
   const payload = JSON.stringify({...form, revision:state.revision, campaign_id:state.campaign_id, version:post.image_file_path});
   const review = state.review_report?.checks.find(c=>c.item === "Day "+post.day+" Gemini poster review" || c.item === "Day "+post.day+" Groq poster review" || c.item==="Gemini poster review");
 
   useEffect(()=>{
-    if (!open || busy || !dirty) return;
+    if (!open || busy || !designChanged) return;
     const abort = new AbortController();
     let url = "";
     const timer = setTimeout(async()=>{
@@ -47,7 +48,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
       } catch(e) { if(!abort.signal.aborted) setError((e as Error).message); }
     },400);
     return ()=>{clearTimeout(timer);abort.abort();if(url)URL.revokeObjectURL(url);};
-  },[payload,endpoint,open,busy,dirty]);
+  },[payload,endpoint,open,busy,designChanged]);
 
   async function act(action:string) {
     const manual = action === "approve" && !!post.review_issue;
@@ -93,7 +94,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
       </div>
       <div className="grid md:grid-cols-2">
         <div className="bg-[var(--canvas)] p-6 grid place-items-center">
-          <img className="w-full max-w-80 rounded-xl shadow-lg" alt="Poster preview" src={dirty && preview || photo}/>
+          <img className="w-full max-w-80 rounded-xl shadow-lg" alt="Poster preview" src={designChanged && preview || photo}/>
         </div>
         <fieldset disabled={!!busy} className="p-6 grid gap-4 text-xs font-semibold">
           <div className="grid grid-cols-3 gap-2">
@@ -108,7 +109,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
             <select aria-label="Typography" value={form.typography} onChange={e=>setForm({...form,typography:e.target.value})}><option>Editorial</option><option>Modern</option></select>
             {(["color","accent"] as const).map(k=><label key={k} className="grid gap-1">{k==="color"?"Primary":"Accent"}<input type="color" value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}
           </div>
-          <p role="status">{busy?"Rendering and reviewing…":error || "Saving runs review and clears post approval. Regenerating also uses image credits."}</p>
+          <p role="status">{busy?"Rendering and reviewing…":error || "Caption edits keep the photo and its visual review. Saving clears approval. Regenerating uses image credits."}</p>
           <div className="flex flex-wrap gap-2">
             <button className={primary} disabled={!dirty} onClick={()=>act("save")}>Save edits</button>
             <button className={button} onClick={()=>act("regenerate")}>Regenerate photo & save</button>

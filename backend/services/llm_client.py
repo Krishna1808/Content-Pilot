@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 import yaml
 import requests
+from services.usage import post as measured_post
 from dotenv import load_dotenv
 from huggingface_hub import InferenceClient
 
@@ -108,7 +109,7 @@ class LLMClient:
                         f"[{attempt + 1}/{max_retries}]"
                     )
                     if self.direct_groq:
-                        content = self._groq(system_prompt, user_prompt)
+                        content = self._groq(system_prompt, user_prompt, attempt > 0)
                     else:
                         client_kwargs = {
                             "api_key": self.api_key,
@@ -147,10 +148,10 @@ class LLMClient:
                 retry_delay *= 2.0
         raise RuntimeError(f"{agent_name}: LLM call failed after retries: {last_error}")
 
-    def _groq(self, system_prompt, user_prompt):
+    def _groq(self, system_prompt, user_prompt, retry=False):
         try:
-            response = requests.post(
-                "https://api.groq.com/openai/v1/chat/completions",
+            response = measured_post(
+                "Groq text", "https://api.groq.com/openai/v1/chat/completions", retry=retry,
                 headers={"Authorization": "Bearer " + self.api_key},
                 json={"model": self.model,
                       "messages": [{"role": "system", "content": system_prompt},

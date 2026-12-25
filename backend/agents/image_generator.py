@@ -17,6 +17,7 @@ class ImageGenerator:
 
 import urllib.parse
 import requests
+from services.usage import post as measured_post
 
 # Appended to every image prompt to suppress hallucinated text / watermarks
 NO_TEXT_SUFFIX = ", no text, no letters, no words, no watermark, no logo, no captions, photorealistic"
@@ -191,7 +192,7 @@ class CloudflareImageGenerator(ImageGenerator):
             return False
         url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
         try:
-            reply = requests.post(url, headers={"Authorization": "Bearer " + token},
+            reply = measured_post("Cloudflare images", url, headers={"Authorization": "Bearer " + token},
                                   json={"prompt": prompt[:2000], "steps": 4},
                                   timeout=60, allow_redirects=False)
             if reply.status_code != 200:

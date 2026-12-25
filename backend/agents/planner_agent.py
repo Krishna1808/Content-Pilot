@@ -209,80 +209,74 @@ class WorkflowManager:
             save_state_to_db(self.session_id, state)
         self.state = state
 
-    def run_to_feedback_gate(self) -> AgentState:
-        """Runs the pipeline from the beginning up to the Human Feedback Gate (Strategy)."""
-        logger.info("Running pipeline to Human Feedback Gate...")
-        
-        # 1. Trend Research
-        self.state["current_agent"] = "TrendResearchAgent"
-        self.state["next_agent"] = "BusinessAnalysisAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_trend_research_agent(self.state)
-        save_state_to_db(self.session_id, self.state)
-        
-        # 2. Business Analysis
-        self.state["current_agent"] = "BusinessAnalysisAgent"
-        self.state["next_agent"] = "StrategyAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_business_analysis_agent(self.state)
-        save_state_to_db(self.session_id, self.state)
-        
-        # 3. Strategy
-        self.state["current_agent"] = "StrategyAgent"
-        self.state["next_agent"] = "HumanFeedbackAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_strategy_agent(self.state)
-        
-        # Back to None to show idle while waiting for approval
-        self.state["current_agent"] = "None"
-        save_state_to_db(self.session_id, self.state)
-        
-        return self.state
+    def run_to_feedback_gate(self):
+        return self.run_from("TrendResearchAgent")
 
-    def resume_from_feedback_gate(self) -> AgentState:
-        """Resumes the pipeline after Strategy approval."""
-        logger.info("Resuming pipeline from Content Planner...")
-        
-        # 1. Content Planner
-        self.state["current_agent"] = "ContentPlannerAgent"
-        self.state["next_agent"] = "ContentWriterAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_content_planner_agent(self.state)
-        save_state_to_db(self.session_id, self.state)
-        
-        # 2. Content Writer
-        self.state["current_agent"] = "ContentWriterAgent"
-        self.state["next_agent"] = "ImageAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_content_writer_agent(self.state)
-        save_state_to_db(self.session_id, self.state)
-        
-        # 3. Image Agent
-        self.state["current_agent"] = "ImageAgent"
-        self.state["next_agent"] = "VideoAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_image_agent(self.state)
-        save_state_to_db(self.session_id, self.state)
-        
-        # 4. Video Agent
-        self.state["current_agent"] = "VideoAgent"
-        self.state["next_agent"] = "ReviewPackagingAgent"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_video_agent(self.state)
-        save_state_to_db(self.session_id, self.state)
-        
-        # 5. Review Packaging
-        self.state["current_agent"] = "ReviewPackagingAgent"
-        self.state["next_agent"] = "END"
-        save_state_to_db(self.session_id, self.state)
-        self.state = run_review_packaging_agent(self.state)
-        
-        # Reset current agent to None on successful completion
-        self.state["current_agent"] = "None"
-        save_state_to_db(self.session_id, self.state)
-        
-        return self.state
-        
+    def resume_from_feedback_gate(self):
+        return self.run_from("ContentPlannerAgent")
+
+    def run_from(self, start):
+        """Persist the next unfinished stage before any external calls."""
+        from services.usage import tracked
+        phases = [
+            [("TrendResearchAgent", run_trend_research_agent),
+             ("BusinessAnalysisAgent", run_business_analysis_agent),
+             ("StrategyAgent", run_strategy_agent)],
+            [("ContentPlannerAgent", run_content_planner_agent),
+             ("ContentWriterAgent", run_content_writer_agent),
+             ("ImageAgent", run_image_agent),
+             ("VideoAgent", run_video_agent),
+             ("ReviewPackagingAgent", run_review_packaging_agent)],
+        ]
+        if start == "Revalidate":
+            def revalidate(state):
+                days = {p["day"] for p in state["posts"] if p.get("review_issue")
+                        and not p.get("approved")}
+                return run_review_packaging_agent(state, repair=False, visual_days=days)
+            phases.append([("Revalidate", revalidate)])
+        for phase in phases:
+            names = [name for name, _ in phase]
+            if start not in names:
+                continue
+            end = "HumanFeedbackAgent" if phase is phases[0] else "END"
+            self.state.pop("stage_failure", None)
+            for index in range(names.index(start), len(phase)):
+                name, operation = phase[index]
+                following = names[index+1] if index+1 < len(names) else end
+                self.state.update(current_agent=name, next_agent=following, resume_stage=name)
+                self.save()
+                try:
+                    before = len(self.state["execution_logs"])
+                    # Never reuse the cached response that caused a failed stage.
+                    if self.state.pop("retry_stage", None) == name:
+                        original = self.state["config"]
+                        settings = dict(original.get("settings", {}), use_cache=False)
+                        self.state["config"] = dict(original, settings=settings)
+                        try:
+                            self.state = tracked(self.state, operation, self.state)
+                        finally:
+                            self.state["config"] = original
+                    else:
+                        self.state = tracked(self.state, operation, self.state)
+                except Exception as exc:
+                    logger.exception("Campaign stage %s interrupted", name)
+                    self.state.update(current_agent="None",
+                                      stage_failure=f"{name} interrupted ({type(exc).__name__}). Retry this stage.")
+                    self.save()
+                    return self.state
+                logs = self.state["execution_logs"][before:]
+                if name not in ("ReviewPackagingAgent", "Revalidate") and any(
+                        log["status"] == "failed" for log in logs):
+                    self.state.update(current_agent="None",
+                                      stage_failure=f"{name} failed. Check AI activity before retrying.")
+                    self.save()
+                    return self.state
+            self.state.pop("resume_stage", None)
+            self.state.update(current_agent="None", next_agent=end)
+            self.save()
+            return self.state
+        raise ValueError("Unknown workflow checkpoint")
+
     def save(self):
         save_state_to_db(self.session_id, self.state)
         

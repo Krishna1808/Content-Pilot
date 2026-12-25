@@ -5,6 +5,7 @@ import { BrandKit, storageKey, type Profiles } from "../components/BrandKit";
 import React, { useState, useEffect, useRef } from "react";
 import { Workspace, emptyState } from "../components/Workspace";
 import {
+  retryCampaign,
   reopenCampaign,
   getCampaignState,
   runPhase1,
@@ -196,6 +197,20 @@ export default function WorkspacePage() {
     }
   };
 
+  async function resumeCampaign() {
+    if (!state || campaignStatus === "running") return;
+    setError(null);
+    setCampaignStatus("running");
+    try {
+      await retryCampaign(state);
+      setActiveTab("workflow");
+      await syncState();
+    } catch (err) {
+      setCampaignStatus("idle");
+      setError(err instanceof Error ? err.message : "Unable to resume campaign.");
+    }
+  }
+
   async function switchCampaign(id?: string) {
     setLoading(true);
     setError(null);
@@ -254,21 +269,30 @@ export default function WorkspacePage() {
           </div>
         )
       )}
-      {state?.review_report && !state.review_report.ready_for_export && (
+      {campaignStatus === "idle" && state?.resume_stage && (
+        <div className="notice" role="alert">
+          {state.stage_failure || "Processing was interrupted. Completed stages are saved."}
+          <button onClick={resumeCampaign}>Retry {state.resume_stage}</button>
+        </div>
+      )}
+      {campaignStatus === "idle" && !state?.resume_stage && state?.review_report && !state.review_report.ready_for_export && (
         <div role="status" className="notice">
           {state.review_report.status === "failed" ? <>
             Validation failed. ZIP export is blocked.
             <button onClick={() => setActiveTab("spend")}>View checks</button>
+            <button onClick={resumeCampaign}>Retry validation</button>
           </> : <>
             {state.review_report.status === "manual" ? "Manual review required" : "Awaiting approval"}
             {" · "}Days {state.review_report.pending_days.join(", ")}
             <button onClick={() => setActiveTab("posts")}>Review posts</button>
+            {state.review_report.status === "manual" &&
+              <button onClick={resumeCampaign}>Retry unresolved reviews</button>}
           </>}
         </div>
       )}
       {state &&
-        !state.review_report &&
-        state.execution_logs.some((log) => log.status === "failed") && (
+        !state.review_report && !state.resume_stage &&
+        [...new Map(state.execution_logs.map(log => [log.agent, log])).values()].some(log => log.status === "failed") && (
           <div className="notice">
             Generation incomplete · Using draft content.
             <button onClick={() => setActiveTab("workflow")}>
@@ -345,7 +369,7 @@ export default function WorkspacePage() {
         {activeTab === "spend" && (
           <SpendHistoryView
             state={data}
-            spendLogs={spendLogs}
+            spendLogs={data.spend_log ?? spendLogs}
             readme={readme}
           />
         )}

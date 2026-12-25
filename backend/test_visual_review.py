@@ -9,7 +9,7 @@ from PIL import Image
 from services.visual_review import review_posters
 
 
-@patch.dict("os.environ", GEMINI_API_KEY="test")
+@patch.dict("os.environ", GEMINI_API_KEY="test", VISION_PROVIDER="split")
 @patch("services.visual_review.requests.post")
 class VisualReviewTests(unittest.TestCase):
     def setUp(self):
@@ -33,7 +33,8 @@ class VisualReviewTests(unittest.TestCase):
         rows[0]["day"] = 1
         self.assertEqual(reply()[0]["status"], "skipped")
 
-    def test_unavailable(self, send):
+    @patch("services.usage.time.sleep")
+    def test_unavailable(self, send, sleep):
         with patch.dict("os.environ", GEMINI_API_KEY=""):
             self.assertEqual(review_posters(self.posts)[0]["status"], "skipped")
             send.assert_not_called()
@@ -48,7 +49,7 @@ class VisualReviewTests(unittest.TestCase):
         rows = [dict(day=i, verdict="pass", note="Readable") for i in (3, 2, 1)]
         response = Mock(status_code=200)
         response.json.return_value = dict(choices=[dict(message=dict(content=json.dumps(dict(reviews=rows))))])
-        send.side_effect = [response, Mock(status_code=429)]
+        send.side_effect = [response, Mock(status_code=429, headers={"Retry-After": "60"})]
         posts = [dict(self.posts[0], day=i) for i in range(1,6)]
         with patch.dict("os.environ", GROQ_VISION_API_KEY="vision-test"):
             results = review_posters(posts, "groq")

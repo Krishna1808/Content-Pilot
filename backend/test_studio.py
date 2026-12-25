@@ -49,7 +49,7 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(self.post["approved"])
             self.assertEqual(send(action="save").status_code, 200)
             self.assertFalse(self.post["approved"])
-            review.assert_called_once_with(self.state, repair=False)
+            review.assert_called_once_with(self.state, repair=False, visual_days={2})
             self.assertEqual(send(action="save").status_code, 409)
 
     def test_repair(self):

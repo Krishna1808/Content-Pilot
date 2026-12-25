@@ -75,6 +75,18 @@ export const approvePhase2 = async (
   return res.json();
 };
 
+export async function retryCampaign(state: AgentState) {
+  const res = await fetch(API_BASE_URL + "/api/campaign/retry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({campaign_id: state.campaign_id, revision: state.revision}),
+  });
+  if (!res.ok) {
+    const result = await res.json().catch(() => ({}));
+    throw new Error(result.detail || "Could not resume this campaign.");
+  }
+}
+
 export const resetCampaign = async (): Promise<{ status: string }> => {
   const res = await fetch(`${API_BASE_URL}/api/campaign/reset`, {
     method: "POST",

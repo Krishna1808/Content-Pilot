@@ -34,7 +34,36 @@ def unverified_claims(state):
                 yield f"Day {item['day']}: verify {phrase}"
 
 
-def run_review_packaging_agent(state: AgentState, repair=True) -> AgentState:
+def visual_checks(state, valid, repair, days):
+    if days is None:
+        return inspect_posts(state, valid, repair)
+    previous = (state.get("review_report") or {}).get("checks", [])
+    saved = {}
+    for check in previous:
+        item = check.get("item", "")
+        if not item.endswith("poster review"):
+            continue
+        for post in valid:
+            day = post["day"]
+            if check.get("day") == day or item.startswith(f"Day {day} "):
+                saved[day] = check
+            elif item == "Gemini poster review" and check.get("status") == "skipped":
+                saved[day] = dict(check, day=day, item=f"Day {day} Gemini poster review")
+    selected = [p for p in valid if p["day"] in days]
+    for post in selected:
+        saved.pop(post["day"], None)
+    if selected:
+        for check in inspect_posts(state, selected, repair):
+            if "day" in check:
+                saved[check["day"]] = check
+            elif check.get("status") == "skipped":
+                for post in selected:
+                    day = post["day"]
+                    saved[day] = dict(check, day=day, item=f"Day {day} Gemini poster review")
+    return [saved[p["day"]] for p in valid if p["day"] in saved]
+
+
+def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None) -> AgentState:
     logger.info("Starting Review & Packaging Agent...")
     posts = state.get("posts", [])
     reels = state.get("reels", [])
@@ -112,7 +141,7 @@ def run_review_packaging_agent(state: AgentState, repair=True) -> AgentState:
         else:
             checks.append({"item": f"Day {day} Hashtag Count", "status": "flag", "note": f"Hashtag count is {tag_count} (specification suggests 5-8)."})
 
-    checks.extend(inspect_posts(state, valid_images, repair))
+    checks.extend(visual_checks(state, valid_images, repair, visual_days))
 
     # Verify reel video files
     for reel in reels:
@@ -170,7 +199,7 @@ def run_review_packaging_agent(state: AgentState, repair=True) -> AgentState:
                 
     except Exception as e:
         logger.error(f"Compliance check failed: {e}")
-        checks.append({"item": "AI Compliance Verification", "status": "flag", "note": f"Verification call failed: {str(e)}"})
+        checks.append({"item": "AI Compliance Verification", "status": "flag", "note": "Copy review unavailable. Retry validation in Costs & exports."})
         ready_for_export = False
         
     state["review_report"] = {

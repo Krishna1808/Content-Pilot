@@ -206,8 +206,8 @@ export function Home({
     },
     {
       icon: Receipt,
-      name: "Generation cost",
-      value: "₹" + cost.toFixed(2),
+      name: s.api_usage ? "API calls" : "Recorded cost",
+      value: s.api_usage ? Object.values(s.api_usage).reduce((n, row) => n + row.requests, 0) : "₹" + cost.toFixed(2),
       to: "spend",
     },
   ];

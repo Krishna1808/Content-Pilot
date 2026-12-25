@@ -151,6 +151,12 @@ export interface CampaignSummary {
 
 export interface AgentState {
   revision?: number;
+  resume_stage?: string;
+  stage_failure?: string;
+  api_usage?: Record<string, {
+    requests: number; retries: number; errors: number; elapsed_ms: number;
+    last_status: number; tokens?: number; remaining_tokens?: number; remaining_requests?: number;
+  }>;
   campaign_id?: string;
   campaign_name?: string;
   business_details: BusinessDetails;

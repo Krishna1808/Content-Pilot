@@ -1,4 +1,7 @@
 """Optional visual review. Split five campaign posters between Gemini (3) and Groq (2)."""
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from services.usage import vision_post
 import base64
 import io
 import json
@@ -38,10 +41,12 @@ def review_posters(posts, provider=None):
         groups[reviewer].append(post)
 
     results = {}
-    for name, batch in groups.items():
-        if not batch:
-            continue
-        checks = review_posters(batch, name)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = {name: pool.submit(copy_context().run, review_posters, batch, name)
+                for name, batch in groups.items() if batch}
+    for name, job in jobs.items():
+        batch = groups[name]
+        checks = job.result()
         # Gemini reports a single skipped check for an unavailable batch.
         if len(checks) == 1 and checks[0].get("day") is None:
             checks = [dict(checks[0], day=p["day"],
@@ -63,12 +68,12 @@ def gemini_batch(posts):
             parts.extend([{"text": f"Day {post['day']}"},
                           {"inline_data": {"mime_type": "image/jpeg",
                            "data": data}}])
-        response = requests.post(URL, headers={"x-goog-api-key": key},
+        response = vision_post("Gemini vision", URL, headers={"x-goog-api-key": key},
                                  json={"contents": [{"parts": parts}],
                                        "generationConfig": {"responseMimeType": "application/json"}},
                                  timeout=(5, 45), allow_redirects=False)
         if response.status_code == 429:
-            return skipped("Gemini rate or quota limit reached.")
+            return skipped("Gemini quota or rate limit reached. Retry later.")
         if response.status_code != 200:
             return skipped(f"Gemini returned HTTP {response.status_code}.")
         candidate = response.json()["candidates"][0]
@@ -110,12 +115,14 @@ def groq_batch(posts):
             parts.append(dict(type="text", text=f"Day {post['day']}"))
             parts.append(dict(type="image_url", image_url=dict(
                 url="data:image/jpeg;base64," + encode_image(post))))
-        response = requests.post("https://api.groq.com/openai/v1/chat/completions",
+        response = vision_post("Groq vision", "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": "Bearer " + key},
             json=dict(model="qwen/qwen3.8-27b", messages=[dict(role="user", content=parts)],
                       temperature=0, max_completion_tokens=650, reasoning_effort="none",
                       response_format={"type": "json_object"}),
             timeout=(5, 50), allow_redirects=False)
+        if response.status_code == 429:
+            return unavailable("Groq rate limit reached. Retry later.")
         if response.status_code != 200:
             return unavailable(f"Groq returned HTTP {response.status_code}.")
         rows = json.loads(response.json()["choices"][0]["message"]["content"])["reviews"]

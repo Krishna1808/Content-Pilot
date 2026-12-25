@@ -1218,6 +1218,30 @@ export const SpendHistoryView: React.FC<{
         )}
       </div>
 
+      {state.api_usage && Object.keys(state.api_usage).length > 0 && (
+        <section className="rounded-2xl border border-current/10 p-5 space-y-3 bg-[var(--panel)]">
+          <h3 className="font-bold">Campaign API usage</h3>
+          <p className="text-xs text-[var(--muted)]">
+            Includes retries. Remaining limits are snapshots from the last provider response.
+            A dash means the provider did not report a value. These figures are not a bill.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left whitespace-nowrap">
+              <thead><tr>{["Service", "Calls", "Retries", "Errors", "Tokens", "Calls left", "Tokens left", "Last response"].map(h =>
+                <th className="p-2" key={h}>{h}</th>)}</tr></thead>
+              <tbody>{Object.entries(state.api_usage).map(([name, row]) => (
+                <tr key={name} className="border-t border-current/10">
+                  <th className="p-2">{name}</th>
+                  {[row.requests, row.retries, row.errors, row.tokens, row.remaining_requests,
+                    row.remaining_tokens, row.last_status || "Network error"].map((value, i) =>
+                    <td className="p-2 tabular-nums" key={i}>{value ?? "—"}</td>)}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Search Input bar */}
       <div className="relative max-w-md">
         <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
@@ -1347,11 +1371,11 @@ export const SpendHistoryView: React.FC<{
 
           <div className="p-4 rounded-xl bg-[var(--canvas)] border border-[var(--muted)]/10 flex items-center justify-between mt-4">
             <span className="text-xs font-bold text-[var(--ink)]">
-              Total Run Cost:
+              Recorded cost · excludes unreported charges
             </span>
             <span className="font-sans text-lg font-bold text-[var(--accent)] flex items-center gap-0.5">
               <IndianRupee className="w-4 h-4" />
-              {totalCost.toFixed(2)} / ₹100.00
+              {totalCost.toFixed(2)}
             </span>
           </div>
         </div>
