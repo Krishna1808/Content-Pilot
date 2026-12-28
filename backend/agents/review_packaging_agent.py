@@ -28,6 +28,7 @@ def unverified_claims(state):
                         ("caption", "image_prompt", "script", "voiceover_text"))
         brief = item.get("creative_brief") or {}
         text += " " + " ".join(brief.get(k, "") for k in ("headline", "cta"))
+        text += " " + " ".join(scene.get("subtitle") or "" for scene in item.get("scene_plan", []))
         for match in pattern.finditer(text):
             phrase = match.group()
             if phrase.casefold() not in supplied:
@@ -168,7 +169,9 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
     # Prepare details for the LLM review
     facts = [*business_analysis.get("facts", []), state["business_details"].get("brief", "")]
     posts_payload = [{"day": p["day"], "caption": p["caption"], "poster": p.get("creative_brief")} for p in posts]
-    reels_payload = [{"day": r["day"], "script": r["script"], "voiceover": r["voiceover_text"]} for r in reels]
+    reels_payload = [{"day": r["day"], "script": r["script"], "voiceover": r["voiceover_text"],
+                      "on_screen": [scene.get("subtitle") for scene in r.get("scene_plan", [])
+                                    if scene.get("role") in ("Hook", "Action")]} for r in reels]
     
     user_prompt = load_template("review", "user",
                                 facts=json.dumps(facts, indent=2),

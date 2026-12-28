@@ -33,6 +33,10 @@ def run_content_writer_agent(state: AgentState) -> AgentState:
 
         for group in ("posts", "reels"):
             expected = {d["day"] for d in content_plan["days"] if d["format"] == group[:-1]}
+            if not expected:
+                # A full strategy can prompt extra copy when rendering one format.
+                creative[group] = []
+                continue
             if not isinstance(creative.get(group), list):
                 raise ValueError(f"Missing {group} array")
             # Some JSON responses include an empty separator between valid entries.

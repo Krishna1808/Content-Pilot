@@ -22,6 +22,7 @@ Return one strict JSON object with exactly these keys:
       "day": number,
       "script": "string",
       "voiceover_text": "string",
+      "visual_direction": "string",
       "scene_plan": [
         {
           "scene": number,
@@ -40,6 +41,9 @@ Rules:
 - Choose cover for atmospheric scenes (subject in upper middle, clear bottom third) or split for a centered product (wide crop). Use arch for architecture, frame for editorial scenes, banner for bold headlines and circle for centered close-ups. Pick five different layouts across the posts. Include the intended framing and lighting in image_prompt.
 - Generate exactly one post object for each content-plan entry where format is "post".
 - Generate exactly one reel object for each content-plan entry where format is "reel".
+- Each reel is a 15-second story in four shots. Start with a curiosity hook, establish the setting, reveal a specific product detail, then close with a direct action tied to the campaign objective. Use distinct angles and opening lines across reels.
+- Set visual_direction to a short shared description of the hero product, palette, location and lighting. Keep those consistent across the four image prompts. Vary only framing and action.
+- Write four short spoken sentences in order, one per shot, about 28 to 34 words in total. Start with a short question and end with the invitation. Use 2.5, 4, 5 and 3.5 seconds as approximate durations. Each subtitle is a short, self-contained phrase of 2 to 6 words. The first and last subtitles are the exact on-screen hook and call to action. No emoji or stage directions.
 - Captions should be warm, brand-consistent, and between 100-150 characters.
 - Hashtags should contain 5-6 relevant tags.
 - Image prompts must be detailed, photorealistic FLUX-ready prompts.
