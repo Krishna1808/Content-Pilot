@@ -96,6 +96,8 @@ export interface PostAsset {
 }
 
 export interface VideoScene {
+  role?: string;
+  start_sec?: number;
   scene: number;
   description: string;
   duration_sec: number;
@@ -104,6 +106,7 @@ export interface VideoScene {
 }
 
 export interface ReelAsset {
+  visual_direction?: string;
   day: number;
   script: string;
   scene_plan: VideoScene[];

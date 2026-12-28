@@ -1121,6 +1121,22 @@ export const AssetGalleryView: React.FC<{
                   <p className="text-xs text-[var(--ink)] font-semibold leading-relaxed">
                     {reel.voiceover_text}
                   </p>
+                  {reel.scene_plan?.some(scene => scene.role) && (
+                    <details className="rounded-xl bg-[var(--canvas)] p-4 text-xs">
+                      <summary className="cursor-pointer font-bold">Reel storyboard · {reel.scene_plan.length} shots</summary>
+                      <p className="my-3 leading-relaxed text-[var(--muted)]">{reel.visual_direction}</p>
+                      <ol className="space-y-3">
+                        {reel.scene_plan.map(scene => (
+                          <li key={scene.scene} className="border-t border-current/10 pt-2">
+                            <strong>{scene.role}</strong>
+                            <span className="ml-3 tabular-nums">{(scene.start_sec ?? 0).toFixed(1)}–{((scene.start_sec ?? 0) + scene.duration_sec).toFixed(1)}s</span>
+                            <p className="mt-1 leading-relaxed">{scene.description || scene.image_prompt}</p>
+                            {["Hook", "Action"].includes(scene.role ?? "") && <p className="mt-1 font-semibold">{scene.subtitle}</p>}
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  )}
                   <div className="flex items-center justify-between border-t border-[var(--muted)]/8 pt-3">
                     <span className="text-xs font-bold text-[var(--muted)] font-mono leading-none">
                       MP4 REEL

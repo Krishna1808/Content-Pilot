@@ -1,14 +1,13 @@
 import os
-import json
 import logging
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
+from agents.reel_plan import direction, storyboard, title_card
 from moviepy import ImageClip, AudioFileClip, CompositeVideoClip, CompositeAudioClip
 from moviepy.video.fx import CrossFadeIn
 from agents.state_model import AgentState
-from agents.template_manager import load_template
 import agents.llm_helper as llm_helper
-from agents.image_generator import get_image_generator, LocalFallbackImageGenerator
+from agents.image_generator import LocalFallbackImageGenerator
 from services.image_client import ImageClient
 
 logger = logging.getLogger("ContentPilot.VideoAgent")
@@ -32,50 +31,6 @@ def sanitize_voiceover(text: str) -> str:
     # Condense whitespace
     text = re.sub(r'\s+', ' ', text).strip()
     return text
-
-def draw_subtitle_on_frame(frame, text, day_topic):
-    """
-    Draw subtitle text and topic overlay on a single video frame.
-    Uses PIL to avoid ImageMagick/TextClip dependencies.
-    """
-    pil_img = Image.fromarray(frame)
-    width, height = pil_img.size
-    draw = ImageDraw.Draw(pil_img)
-    
-    # Elegant font selection for Windows environment
-    try:
-        font_title = ImageFont.truetype("arial.ttf", 36)
-        font_sub = ImageFont.truetype("arial.ttf", 28)
-    except Exception:
-        font_title = ImageFont.load_default()
-        font_sub = ImageFont.load_default()
-        
-    # 1. Draw top topic banner
-    draw.rectangle([0, 0, width, 180], fill=(44, 24, 16, 200)) # Dark brown banner
-    draw.text((width // 2, 90), day_topic, fill=(245, 235, 224), font=font_title, anchor="mm", align="center")
-    
-    # 2. Draw bottom subtitle background box
-    draw.rectangle([50, height - 350, width - 50, height - 100], fill=(26, 26, 26, 180)) # Translucent black box
-    
-    # Draw subtitles (wrap text if too long)
-    words = text.split()
-    lines = []
-    current_line = []
-    for word in words:
-        current_line.append(word)
-        if len(" ".join(current_line)) > 30:
-            lines.append(" ".join(current_line))
-            current_line = []
-    if current_line:
-        lines.append(" ".join(current_line))
-        
-    y_pos = height - 280
-    for line in lines:
-        draw.text((width // 2, y_pos), line, fill=(245, 235, 224), font=font_sub, anchor="mm", align="center")
-        y_pos += 45
-        
-    return np.array(pil_img)
-
 
 def apply_zoom(clip, zoom_ratio=0.06):
     """Applies a smooth Ken Burns zoom-in effect over the clip duration."""
@@ -138,6 +93,8 @@ def run_video_agent(state: AgentState) -> AgentState:
             
         # Fallback values if API fails or returned empty
         audio_duration = 0
+        cues = []
+        visual = direction(reel_creative, biz, brand_voice)
         if not scene_plan or not reel_creative.get("voiceover_text"):
             issues.append(f"Day {day_num}: using a draft storyboard")
         if not scene_plan:
@@ -175,8 +132,14 @@ def run_video_agent(state: AgentState) -> AgentState:
             voice = "en-IN-NeerjaNeural"
             
             async def generate_voice():
-                communicate = edge_tts.Communicate(voiceover_text, voice)
-                await communicate.save(audio_path)
+                communicate = edge_tts.Communicate(voiceover_text, voice, boundary="SentenceBoundary")
+                cues.clear()
+                with open(audio_path, "wb") as output:
+                    async for event in communicate.stream():
+                        if event["type"] == "audio":
+                            output.write(event["data"])
+                        elif event["type"] == "SentenceBoundary":
+                            cues.append(event["offset"] / 10_000_000)
                 
             try:
                 # Synchronously run async TTS communicate call
@@ -200,31 +163,18 @@ def run_video_agent(state: AgentState) -> AgentState:
         scene_clips = []
         temp_image_paths = []
         
-        # Calculate proportional duration scaling to match voiceover duration
-        # composite duration = sum(adjusted_durations) - (N-1)*overlap = audio_duration
-        num_scenes = len(scene_plan)
-        overlap = 0.5 if num_scenes > 1 else 0.0
-        total_overlap = (num_scenes - 1) * overlap
-        target_duration_sum = max(15.0, audio_duration) + total_overlap
-        original_duration_sum = sum(s.get("duration_sec", 5.0) for s in scene_plan)
-        if original_duration_sum == 0:
-            original_duration_sum = 10.0
-            
+        scene_plan = storyboard(scene_plan, day_data, audio_duration, cues)
+        overlap = 0.5
         for scene in scene_plan:
-            scene_num = scene.get("scene", 1)
-            raw_prompt = scene.get("image_prompt") or scene.get("description", biz["category"])
-            subtitle_text = scene.get("subtitle", scene.get("description", ""))
-            
-            # Proportional scene duration adjustment
-            orig_dur = scene.get("duration_sec", 5.0)
-            adjusted_dur = orig_dur * (target_duration_sum / original_duration_sum)
-            # Clip duration must be slightly positive
-            adjusted_dur = max(2.0, adjusted_dur)
-            
+            scene_num = scene["scene"]
+            raw_prompt = scene.get("image_prompt") or scene.get("description") or day_data["content_idea"]
+            subtitle_text = scene["subtitle"]
+            adjusted_dur = scene["duration_sec"] + (overlap if scene_num < len(scene_plan) else 0)
+
             scene_img_path = os.path.join(outputs_dir, f"day_{day_num}_scene_{scene_num}.png")
             temp_image_paths.append(scene_img_path)
             
-            boosted_scene_prompt = f"{raw_prompt}, {brand_voice}, vertical cinematic shot, no text"
+            boosted_scene_prompt = f"{visual}. {raw_prompt}. No text, signage or logos."
             # Render visual background using optimized prompt
             success = img_generator.generate(boosted_scene_prompt, (1080, 1920), scene_img_path)
             
@@ -242,7 +192,7 @@ def run_video_agent(state: AgentState) -> AgentState:
                 # Apply slow Ken Burns zoom
                 clip = apply_zoom(clip, zoom_ratio=0.06)
                 
-                # Overlays (subtitles and banners) are removed for a cleaner, high-end visual look.
+
                 
                 scene_clips.append(clip)
             except Exception as clip_err:
@@ -256,20 +206,21 @@ def run_video_agent(state: AgentState) -> AgentState:
                 
                 # Overlap clips on timeline with crossfades
                 timeline_clips = []
-                current_time = 0.0
-                
-                for idx, clip in enumerate(scene_clips):
-                    if idx > 0:
-                        start_time = current_time - overlap
-                        clip = clip.with_start(start_time).with_effects([CrossFadeIn(overlap)])
-                        timeline_clips.append(clip)
-                        current_time = start_time + clip.duration
-                    else:
-                        clip = clip.with_start(0.0)
-                        timeline_clips.append(clip)
-                        current_time = clip.duration
-                        
-                video_clip = CompositeVideoClip(timeline_clips)
+                if len(scene_clips) != len(scene_plan):
+                    raise ValueError("Incomplete scene timeline")
+                for idx, (clip, scene) in enumerate(zip(scene_clips, scene_plan)):
+                    if idx:
+                        clip = clip.with_effects([CrossFadeIn(overlap)])
+                    timeline_clips.append(clip.with_start(scene["start_sec"]))
+
+                for scene in scene_plan:
+                    if scene["role"] not in ("Hook", "Action"):
+                        continue
+                    strip = ImageClip(np.array(title_card(biz, scene["subtitle"])))
+                    timeline_clips.append(strip.with_start(scene["start_sec"])
+                                          .with_duration(scene["duration_sec"])
+                                          .with_position((72, 1220)))
+                video_clip = CompositeVideoClip(timeline_clips, size=(1080, 1920))
                 video_duration = video_clip.duration
                 
                 # 5. Mix Audio Tracks (Voiceover + Optional Background Music)
@@ -333,6 +284,7 @@ def run_video_agent(state: AgentState) -> AgentState:
         reels_results.append({
             "day": day_num,
             "script": script,
+            "visual_direction": visual,
             "scene_plan": scene_plan,
             "voiceover_text": voiceover_text,
             "video_file_path": video_path
