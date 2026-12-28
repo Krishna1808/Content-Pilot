@@ -111,6 +111,7 @@ export interface ReelAsset {
   script: string;
   scene_plan: VideoScene[];
   voiceover_text: string;
+  thumbnail_file_path?: string;
   video_file_path: string;
 }
 

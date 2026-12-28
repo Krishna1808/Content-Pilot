@@ -708,3 +708,24 @@ footer p {
   .library .record > * { overflow-wrap: anywhere; min-width: 0; }
   .view fieldset { min-inline-size: 0; }
 }
+
+.media-settings {
+  grid-column: 1/-1;
+  display:grid;
+  grid-template-columns: minmax(220px, 1fr) 2fr;
+  gap: 32px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  padding: 24px;
+}
+.media-settings h2 { font-size: 18px; font-weight: 700; margin-bottom: 12px; }
+.media-settings fieldset { min-width: 0; }
+.media-settings input { accent-color: var(--primary); }
+.media-settings input[type=checkbox] { width: auto; vertical-align: middle; }
+.media-settings input[type=file], .media-options :is(input,select) { display:block; width:100%; margin:8px 0; }
+.media-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr)); gap:14px; margin:14px 0 22px; }
+.mark-preview { position:relative; max-width:260px; border-radius:14px; overflow:hidden; margin: 0 auto 12px; }
+.mark-preview div { position:absolute; left:7%; right:12%; top:64%; color:white; padding:10px; font-size:12px; overflow-wrap:anywhere; }
+.mark-preview span { display:block; font-size:16px; font-family:Georgia, serif; }
+@media(max-width:800px){ .media-settings { grid-template-columns:minmax(0,1fr); padding:16px; } }

@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from functools import wraps
 from typing import Any, Dict, Optional, List
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Header
+from agents.branding import Media, MUSIC
+from fastapi import Request, FastAPI, HTTPException, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -68,6 +69,7 @@ class BrandProfile(BaseModel):
     color: str
     accent: str
     typography: str = "Editorial"
+    media: Optional[Media] = None
     logo: str = Field(default="", max_length=667000)
 
 
@@ -218,6 +220,35 @@ def get_campaign_state(campaign_id: Optional[str] = None):
         "state": state
     }
 
+@app.post("/api/music")
+async def upload_music(request: Request):
+    extension = {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav"}.get(
+        request.headers.get("content-type"))
+    if not extension:
+        raise HTTPException(415, "Choose an MP3 or WAV file.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 10 * 1024 * 1024:
+            raise HTTPException(413, "Choose a track under 10 MB.")
+        data.extend(chunk)
+    wave = data.startswith(b"RIFF") and data[8:12] == b"WAVE"
+    mp3 = data.startswith(b"ID3") or (len(data) >= 2 and data[0] == 255 and data[1] >= 224)
+    if not (wave if extension == "wav" else mp3):
+        raise HTTPException(422, "Invalid audio format.")
+    MUSIC.mkdir(parents=True, exist_ok=True)
+    path = MUSIC / f"{uuid4().hex}.{extension}"
+    path.write_bytes(data)
+    from moviepy.video.io.ffmpeg_reader import ffmpeg_parse_infos
+    try:
+        info = ffmpeg_parse_infos(str(path))
+        if not info.get("audio_found") or info.get("duration", 0) < 1:
+            raise ValueError("Empty audio")
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        raise HTTPException(422, "Select playable audio at least one second long.") from exc
+    return {"track": path.name}
+
+
 @app.post("/api/campaign/run-phase1")
 @idle_only
 def run_phase1(brief: CampaignBrief):
@@ -227,10 +258,13 @@ def run_phase1(brief: CampaignBrief):
         if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
             raise HTTPException(status_code=400, detail="A pipeline task is already executing.")
             
+    if brief.brand and brief.brand.media and brief.brand.media.track:
+        if not (MUSIC / brief.brand.media.track).is_file():
+            raise HTTPException(422, "Upload the missing soundtrack again or switch music off.")
     config = _load_config()
-    
+
     # Extract details using LLM from natural-language campaign brief
-    profile = brief.brand.model_dump(exclude={"logo"}) if brief.brand else None
+    profile = brief.brand.model_dump(exclude={"logo", "media"}) if brief.brand else None
     context = f"Brand profile: {json.dumps(profile, ensure_ascii=False)}\n" if profile else ""
     state["api_usage"] = {}
     state.pop("stage_failure", None)
@@ -261,6 +295,7 @@ def run_phase1(brief: CampaignBrief):
 
     biz_details["brief"] = brief.prompt
     # Update state with extracted input and clear previous agent execution outputs
+    state["media"] = brief.brand.media.model_dump() if brief.brand and brief.brand.media else {}
     state["brand_logo"] = brief.brand.logo if brief.brand else ""
     state["business_details"] = biz_details
     state["trend_research"] = None
@@ -411,6 +446,15 @@ def export_campaign(campaign_id: str, revision: int):
                 if not data or hashlib.sha256(data).hexdigest() != expected:
                     raise HTTPException(409, "Media changed after review. Restore the file or revalidate before export.")
                 archive.writestr(asset.relative_to(root).as_posix(), data)
+                if group == "reels" and item.get("thumbnail_file_path"):
+                    cover = (root.parent / item["thumbnail_file_path"]).resolve()
+                    if not cover.is_relative_to(root) or not cover.is_file() or cover in included:
+                        raise HTTPException(409, "Cover unavailable.")
+                    data = cover.read_bytes()
+                    if hashlib.sha256(data).hexdigest() != item.get("cover_sha256"):
+                        raise HTTPException(409, "Cover changed after review.")
+                    included.add(cover)
+                    archive.writestr(cover.relative_to(root).as_posix(), data)
         for key in ("business_details", "strategy", "content_plan", "posts", "reels",
                     "source_pack", "business_analysis", "review_report", "execution_logs"):
             value = state.get(key)
@@ -426,12 +470,12 @@ def export_campaign(campaign_id: str, revision: int):
     return StreamingResponse(zip_buffer, media_type="application/zip", headers=headers)
 
 @app.get("/api/campaign/assets/{path:path}")
-def get_asset(path: str, range: Optional[str] = Header(None)):
+def get_asset(path: str, range: Optional[str] = Header(None), download: bool = False):
     """Serve generated file assets (images, videos, logs) supporting range requests for video seeking."""
     from pathlib import Path
     root = (Path(__file__).parent / "outputs").resolve()
     asset = (root / path).resolve()
-    if not asset.is_relative_to(root):
+    if not asset.is_relative_to(root) or asset.suffix.lower() not in {".png", ".jpg", ".jpeg", ".mp4", ".mp3"}:
         raise HTTPException(status_code=404, detail="Asset not found")
     full_path = str(asset)
     
@@ -485,7 +529,7 @@ def get_asset(path: str, range: Optional[str] = Header(None)):
         except Exception as e:
             logger.warning(f"Error handling range request: {e}. Falling back to standard FileResponse.")
             
-    return FileResponse(full_path, media_type=media_type)
+    return FileResponse(full_path, media_type=media_type, filename=asset.name if download else None)
 
 @app.get("/api/campaign/logs/trace")
 def get_execution_trace(campaign_id: Optional[str] = None):

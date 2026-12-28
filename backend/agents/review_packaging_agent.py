@@ -158,6 +158,12 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
             info = ffmpeg_parse_infos(vid_path)
             if list(info.get("video_size", [])) != [1080, 1920] or info.get("duration", 0) < 14.95 or not info.get("audio_found"):
                 raise ValueError("Expected 1080 × 1920, at least 15 seconds and audio")
+            if reel.get("thumbnail_file_path"):
+                with Image.open(reel["thumbnail_file_path"]) as cover:
+                    if cover.size != (1080, 1920) or cover.format != "PNG":
+                        raise ValueError("Invalid reel cover")
+                    cover.verify()
+                reel["cover_sha256"] = media_digest(reel["thumbnail_file_path"])
             reel["reviewed_sha256"] = media_digest(vid_path)
             checks.append(dict(item=f"Day {day} Reel Video File", status="pass", note="Duration, dimensions and audio verified"))
         except Exception as exc:

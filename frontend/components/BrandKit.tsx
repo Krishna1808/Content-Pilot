@@ -1,3 +1,4 @@
+import { MediaSettings, type Settings } from "./MediaSettings";
 import Image from "next/image";
 import { useState } from "react";
 import { Plus, ArrowRight } from "lucide-react";
@@ -15,7 +16,7 @@ export const blankBrand = {
   logo: "",
   typography: "Editorial",
 };
-export type Brand = typeof blankBrand;
+export type Brand = typeof blankBrand & { media?: Settings };
 export type Profiles = { items: Brand[]; selected: string };
 export const storageKey = "content-pilot-brands-v1";
 const inputs = [
@@ -41,13 +42,15 @@ export function BrandKit({
   go: (id: string) => void;
 }) {
   const current = profiles.items.find((b) => b.id === profiles.selected);
-  const [draft, set] = useState(current || blankBrand);
+  const [draft, set] = useState<Brand>(current || blankBrand);
+  const [uploading, setUploading] = useState(false);
   const [message, notify] = useState("");
   function edit(fields: Partial<Brand>) {
     set((prev) => ({ ...prev, ...fields }));
     notify("");
   }
   function choose(next: Brand) {
+    if (uploading) return notify("Wait for the soundtrack upload to finish.");
     const original =
       profiles.items.find((b) => b.id === draft.id) || blankBrand;
     if (
@@ -84,6 +87,7 @@ export function BrandKit({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (uploading) return;
           const item = { ...draft, id: draft.id || crypto.randomUUID() };
           for (const [key] of inputs) {
             item[key] = item[key].trim();
@@ -179,8 +183,9 @@ export function BrandKit({
             </button>
           )}
         </div>
+        <MediaSettings busy={uploading} setBusy={setUploading} key={draft.id} brand={draft} update={(media) => edit({ media })} />
         <div className="actions">
-          <button className="save">Save & use brand</button>
+          <button disabled={uploading} className="save">Save & use brand</button>
           {current && !dirty && (
             <button type="button" onClick={() => go("generate")}>
               Open campaign builder <ArrowRight size={16} />

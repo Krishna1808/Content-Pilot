@@ -1105,6 +1105,7 @@ export const AssetGalleryView: React.FC<{
                   {/* Autoplay on hover */}
                   <video
                     src={videoUrl}
+                    poster={reel.thumbnail_file_path ? getAssetUrl(reel.thumbnail_file_path) : undefined}
                     preload="metadata"
                     loop
                     muted
@@ -1142,6 +1143,11 @@ export const AssetGalleryView: React.FC<{
                       MP4 REEL
                     </span>
                     <div className="flex items-center gap-1.5">
+                      {reel.thumbnail_file_path && (
+                        <a className="text-xs font-semibold underline" href={getAssetUrl(reel.thumbnail_file_path) + "?download=true"}>
+                          Download cover
+                        </a>
+                      )}
                       <CopyButton text={reel.voiceover_text} />
                     </div>
                   </div>

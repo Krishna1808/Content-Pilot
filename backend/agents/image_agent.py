@@ -61,7 +61,7 @@ def run_image_agent(state: AgentState) -> AgentState:
         success = generator.generate(boosted_prompt, (1080, 1350), source)
         if success:
             try:
-                render(source, file_path, brief, biz, state.get("brand_logo"))
+                render(source, file_path, brief, biz, state.get("brand_logo"), state.get("media"))
             except (ValueError, OSError, Image.DecompressionBombError):
                 logger.exception("Poster rendering failed")
                 issues.append(f"Day {day_num}: poster rendering failed")

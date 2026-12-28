@@ -4,6 +4,7 @@ class AgentState(TypedDict):
     # Inputs & Config
     business_details: Dict[str, Any]
     brand_logo: str
+    media: Dict[str, Any]
     config: Dict[str, Any]
     
     # Execution Outputs

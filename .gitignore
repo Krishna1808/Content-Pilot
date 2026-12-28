@@ -22,6 +22,7 @@ frontend/build/
 .env.*
 backend/.env
 backend/memory/*.sqlite
+backend/memory/music/
 memory/*.sqlite
 
 # Project generated outputs
