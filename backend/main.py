@@ -2,6 +2,7 @@ import os
 import logging
 import threading
 from services.usage import tracked
+from services import jobs
 import yaml
 import json
 from datetime import datetime, timezone
@@ -30,16 +31,38 @@ from agents.planner_agent import WorkflowManager, load_state_from_db, save_state
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ContentPilot.API")
 
-app = FastAPI(title="Content Pilot API", description="Thin adapter for Content Pilot Multi-Agent orchestrator")
+from services.recovery import lifespan
+app = FastAPI(lifespan=lifespan,title="Content Pilot API", description="Thin adapter for Content Pilot Multi-Agent orchestrator")
 
 # Enable CORS for Next.js dev server
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:3095","http://127.0.0.1:3095","http://localhost:3000","http://127.0.0.1:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Hosted instances run behind an authenticated same-origin reverse proxy.
+# Local mode rejects other browser origins, including cross-origin form uploads.
+@app.middleware("http")
+async def workspace_boundary(request: Request, call_next):
+    from urllib.parse import urlsplit
+    origin = request.headers.get("origin")
+    local = {"localhost","127.0.0.1","::1","testserver"}
+    hosted = os.getenv("PILOT_HOSTED") == "1"
+    if hosted:
+        import secrets
+        secret = os.getenv("PILOT_PROXY_SECRET","")
+        if not secret or not secrets.compare_digest(secret.encode(),request.headers.get("x-pilot-proxy","").encode()):
+            return JSONResponse({"detail":"Sign in through the workspace."},403)
+        if origin and origin != "https://"+os.getenv("PILOT_DOMAIN",""):
+            return JSONResponse({"detail":"Unexpected origin."},403)
+    else:
+        if request.url.hostname not in local or (origin and urlsplit(origin).hostname not in local):
+            return JSONResponse({"detail":"Local workspace only."},403)
+    return await call_next(request)
+
 
 SESSION_ID = "default_campaign_session"
 CONFIG_PATH = "config/config.yaml"
@@ -52,11 +75,16 @@ _THREAD_LOCK = threading.RLock()
 def idle_only(fn):
     @wraps(fn)
     def guarded(*args, **kwargs):
-        with _THREAD_LOCK:
-            if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-                raise HTTPException(status_code=409, detail="Wait for generation to finish.")
-            return fn(*args, **kwargs)
+        cid = kwargs.get("campaign_id") or next((v.campaign_id for v in kwargs.values()
+                                                if isinstance(v,CampaignVersion)),None)
+        if cid:
+            with jobs.locks[cid]:
+                if jobs.status(cid):
+                    raise HTTPException(409, "Wait for this campaign to finish.")
+                return fn(*args, **kwargs)
+        return fn(*args, **kwargs)
     return guarded
+
 
 class BrandProfile(BaseModel):
     id: str = ""
@@ -151,12 +179,14 @@ def identify_campaign(state, name):
 def _get_current_state(campaign_id=None, revision=None) -> Dict[str, Any]:
     if campaign_id:
         state = load_state_from_db("campaign:" + campaign_id)
-        if not state or state.get("campaign_id") != campaign_id:
+        if not state or state.get("trashed") or state.get("campaign_id") != campaign_id:
             raise HTTPException(404, "Campaign not found.")
         if revision is not None and revision != state["revision"]:
             raise HTTPException(409, "Campaign changed. Refresh before continuing.")
         return state
     state = load_state_from_db(SESSION_ID) if campaign_id is None else None
+    if state and state.get("trashed"):
+        state = None
     if state and not state.get("campaign_id") and (state.get("strategy") or state.get("posts")):
         identify_campaign(state, state["business_details"]["name"] + " · Original campaign")
         save_state_to_db(SESSION_ID, state)
@@ -193,28 +223,25 @@ def _get_current_state(campaign_id=None, revision=None) -> Dict[str, Any]:
             save_state_to_db(SESSION_ID, state)
     return state
 
-def _spawn_thread(target_fn):
+def _spawn_thread(cid,target_fn):
     global _RUNNING_THREAD
-    with _THREAD_LOCK:
-        if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-            raise HTTPException(status_code=400, detail="A pipeline task is already executing.")
-        
-        _RUNNING_THREAD = threading.Thread(target=target_fn, name="WorkflowThread")
-        _RUNNING_THREAD.daemon = True
-        _RUNNING_THREAD.start()
+    _RUNNING_THREAD = jobs.start(cid,target_fn)
+
+
+@app.post("/api/campaigns/{campaign_id}/job/{action}")
+def control_job(campaign_id:str,action:str):
+    return {"mode":jobs.control(campaign_id,action)}
+
 
 # API Endpoints
 
 @app.get("/api/campaign/state")
 def get_campaign_state(campaign_id: Optional[str] = None):
     """Retrieve the current campaign execution state."""
-    is_running = False
-    with _THREAD_LOCK:
-        state = _get_current_state(campaign_id)
-        if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-            active = load_state_from_db(SESSION_ID) or {}
-            is_running = bool(state.get("campaign_id") and active.get("campaign_id") == state["campaign_id"])
-    
+    state = _get_current_state(campaign_id)
+    mode = jobs.status(state.get("campaign_id"))
+    is_running = bool(mode)
+    state["job_mode"] = mode
     if is_running:
         from services.progress import read
         state["progress"] = read(state)
@@ -222,6 +249,21 @@ def get_campaign_state(campaign_id: Optional[str] = None):
         "status": "running" if is_running else "idle",
         "state": state
     }
+
+@app.post("/api/product-clips")
+async def upload_clip(request: Request):
+    from services.products import store_clip
+    from starlette.concurrency import run_in_threadpool
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>40*1024*1024:
+            raise HTTPException(413,"Choose an MP4 up to 40 MB.")
+        data.extend(chunk)
+    try:
+        return {"id":await run_in_threadpool(store_clip,data)}
+    except (OSError,ValueError) as exc:
+        raise HTTPException(422,"Choose a readable MP4 at least one second long.") from exc
+
 
 @app.post("/api/products")
 async def upload_product(request: Request):
@@ -284,17 +326,19 @@ async def upload_music(request: Request):
 @idle_only
 def run_phase1(brief: CampaignBrief):
     """Trigger Phase 1 agent workflow (Research -> Strategy)."""
-    state = _get_current_state()
-    with _THREAD_LOCK:
-        if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
-            raise HTTPException(status_code=400, detail="A pipeline task is already executing.")
-            
+    _get_current_state()  # Archive a legacy session before starting a new one.
+    state = {}
     if brief.brand and brief.brand.media:
         from services.products import path
         products = brief.brand.media.products
         if len({p.name.casefold() for p in products}) != len(products):
             raise HTTPException(422, "Use distinct names for product photos.")
-        if any(not path(p.id).is_file() for p in products):
+        try:
+            missing = any(not path(token).is_file() for p in products for token in [p.id,*p.angles])
+            missing = missing or any(p.clip and not path(p.clip).with_suffix(".mp4").is_file() for p in products)
+        except ValueError as exc:
+            raise HTTPException(422,"Invalid product photo.") from exc
+        if missing:
             raise HTTPException(422, "Re-upload missing product photos in Brand Kit.")
     if brief.brand and brief.brand.media and brief.brand.media.track:
         if not (MUSIC / brief.brand.media.track).is_file():
@@ -336,7 +380,10 @@ def run_phase1(brief: CampaignBrief):
     state["media"] = brief.brand.media.model_dump() if brief.brand and brief.brand.media else {}
     state["brand_logo"] = brief.brand.logo if brief.brand else ""
     from agents.planner_agent import brand_memory
-    state["memory"] = brand_memory(biz_details)
+    from services.intelligence import preferences
+    history = brand_memory(biz_details, limit=30)
+    state["memory"] = history[:3]
+    state["preferences"] = preferences(history)
     state["business_details"] = biz_details
     state["trend_research"] = None
     state["source_pack"] = None
@@ -374,7 +421,7 @@ def _start_stage(state, stage):
         manager.state = state
         manager.run_from(stage)
 
-    _spawn_thread(task)
+    _spawn_thread(state["campaign_id"],task)
     return {"status": "started", "campaign_id": state["campaign_id"]}
 
 
@@ -418,17 +465,17 @@ def approve_phase2(approval: StrategyApproval):
 def campaign_history():
     with _THREAD_LOCK:
         _get_current_state()
-        return list_campaigns()
+        from services.library import describe
+        return [describe(row) for row in list_campaigns()]
 
 
 @app.post("/api/campaigns/{campaign_id}/open")
-@idle_only
 def open_campaign(campaign_id: str):
     saved = load_state_from_db("campaign:" + campaign_id)
-    if not saved:
+    if not saved or saved.get("trashed"):
         raise HTTPException(status_code=404, detail="Campaign not found.")
     _get_current_state()  # Preserve a legacy campaign before switching.
-    return {"state": saved, "status": "idle"}
+    return get_campaign_state(campaign_id)
 
 
 @app.post("/api/campaign/reset")
@@ -452,10 +499,12 @@ def export_campaign(campaign_id: str, revision: int):
     if not campaign_id:
         raise HTTPException(422, "Campaign ID required.")
     state = _get_current_state(campaign_id, revision)
+    if state.get("resume_stage"):
+        raise HTTPException(409,"Finish the current stage before export.")
     from services.readiness import refresh_readiness
     refresh_readiness(state)
     report = state.get("review_report") or {}
-    if (_RUNNING_THREAD and _RUNNING_THREAD.is_alive()) or report.get("ready_for_export") is not True:
+    if report.get("ready_for_export") is not True:
         raise HTTPException(status_code=409, detail="Resolve campaign review flags before exporting.")
     zip_buffer = io.BytesIO()
     outputs_dir = os.path.join(os.path.dirname(__file__), "outputs")
@@ -519,6 +568,11 @@ def get_asset(path: str, range: Optional[str] = Header(None), download: bool = F
         raise HTTPException(status_code=404, detail="Asset not found")
     full_path = str(asset)
     
+    parts = asset.relative_to(root).parts
+    if len(parts)>1 and parts[0]=="campaigns":
+        record = load_state_from_db("campaign:"+parts[1])
+        if record and record.get("trashed"):
+            raise HTTPException(404,"Campaign in trash.")
     if not os.path.exists(full_path) or os.path.isdir(full_path):
         raise HTTPException(status_code=404, detail=f"Asset not found: {path}")
         
@@ -607,6 +661,9 @@ def save_campaign_config(config: Dict[str, Any]):
 
 
 class StudioEdit(CampaignVersion):
+    reason: str = Field(default="", max_length=300)
+    focus_x: int = Field(50,ge=0,le=100)
+    focus_y: int = Field(50,ge=0,le=100)
     product: str = ""
     history_index: Optional[int] = Field(default=None, ge=0)
     manual_review: bool = False
@@ -667,6 +724,7 @@ def edit_post(day: int, change: StudioEdit):
         issue = post.get("review_issue", "")
         if approving and issue and not change.manual_review:
             raise HTTPException(409, "Confirm manual review of the poster first.")
+        post["feedback_reason"] = change.reason.strip() if change.action == "reject" else ""
         post["feedback"] = "rejected" if change.action == "reject" else "pending"
         post["approved"] = approving
         post["accepted_issue"] = issue if approving else ""
@@ -676,7 +734,7 @@ def edit_post(day: int, change: StudioEdit):
             raise HTTPException(422, "Choose a layout and fill all text fields.")
         if "source_path" in post and not post["source_path"] and change.action != "regenerate" and not change.product:
             raise HTTPException(409, "Regenerate this missing photo first.")
-        brief = dict(layout=change.layout, typography=change.typography,
+        brief = dict(focus_x=change.focus_x,focus_y=change.focus_y,layout=change.layout, typography=change.typography,
                      headline=change.headline.strip(), cta=change.cta.strip(),
                      color=change.color, accent=change.accent,
                      framing="subject above center" if change.layout == "cover" else "centered subject")
@@ -684,10 +742,10 @@ def edit_post(day: int, change: StudioEdit):
         try:
             prior = post.get("creative_brief") or {}
             brand = state["business_details"]
-            defaults = dict(layout="cover", typography=brand.get("typography") or "Editorial",
+            defaults = dict(focus_x=50,focus_y=50,layout="cover", typography=brand.get("typography") or "Editorial",
                             color=brand.get("color") or "#37473a", accent=brand.get("accent") or "#ebd5ac",
                             headline=brand["name"], cta="Learn more")
-            same_design = all(brief[k] == (prior.get(k) or v) for k, v in defaults.items())
+            same_design = all(brief[k] == (prior.get(k,v) if k.startswith("focus_") else prior.get(k) or v) for k, v in defaults.items())
             if change.product:
                 selected = next((p for p in state.get("media",{}).get("products",[]) if p["id"] == change.product), None)
                 if not selected or change.action == "regenerate":
@@ -707,7 +765,7 @@ def edit_post(day: int, change: StudioEdit):
             return Response(preview.getvalue(), media_type="image/png")
         post.update(updated, caption=change.caption.strip(), accepted_issue="")
     if change.action in ("save", "regenerate", "restore"):
-        post.update(history=[*history, snapshot], feedback="pending", approved=False, accepted_issue="")
+        post.update(history=[*history, snapshot], feedback="pending", feedback_reason="", approved=False, accepted_issue="")
         tracked(state, run_review_packaging_agent, state, repair=False,
                 visual_days=set() if caption_only else {day})
     save_state_to_db(SESSION_ID, state)
@@ -739,6 +797,7 @@ def reschedule(day: int, change: ScheduleEdit):
 
 
 class ReelEdit(CampaignVersion):
+    durations: Optional[list[float]] = None
     voice: str = Field(min_length=1, max_length=1600)
     opening: str = Field(min_length=1, max_length=70)
     closing: str = Field(min_length=1, max_length=70)
@@ -758,6 +817,8 @@ def edit_reel(day: int, change: ReelEdit):
     if not reel or not state.get("review_report") or state.get("resume_stage"):
         raise HTTPException(409, "Finish generating the campaign before editing.")
     files = reel.get("scene_files", [])
+    if reel.get("locked"):
+        raise HTTPException(409, "Unlock the reel before editing.")
     if not files or len(files) != len(reel["scene_plan"]) or not all(os.path.isfile(p) for p in files):
         raise HTTPException(409, "This reel has no saved source frames.")
     if not all((change.opening.strip(), change.closing.strip(), sanitize_voiceover(change.voice))):
@@ -771,6 +832,11 @@ def edit_reel(day: int, change: ReelEdit):
     creative = next(r for r in work["creative_assets"]["reels"] if r["day"] == day)
     creative.update(voiceover_text=change.voice.strip(), script=change.voice.strip())
     scenes = creative["scene_plan"]
+    if change.durations is not None:
+        if len(change.durations)!=len(scenes) or not all(1.5<=v<=60 for v in change.durations):
+            raise HTTPException(422,"Set one duration between 1.5 and 60 seconds per scene.")
+        for scene, seconds in zip(scenes,change.durations):
+            scene.update(duration_sec=seconds,manual_timing=True)
     for scene, prior in zip(scenes, reel["scene_plan"]):
         scene.pop("spoken", None)
         scene["product_names"] = prior.get("product_names", [])
@@ -783,9 +849,122 @@ def edit_reel(day: int, change: ReelEdit):
         raise HTTPException(422, "Reel render failed. The current version was kept.")
     history = reel.get("history", [])
     history.append(dict(video_file_path=reel["video_file_path"], voiceover_text=reel["voiceover_text"]))
-    reel.update(work["reels"][0], history=history)
+    reel.update(work["reels"][0], history=history, approved=False, feedback_reason="")
     state["creative_assets"] = work["creative_assets"]
     state["spend_log"] = work["spend_log"]
     tracked(state, run_review_packaging_agent, state, repair=False, visual_days=set())
     save_state_to_db(SESSION_ID, state)
     return {"state": state}
+
+
+class ReviewSelection(CampaignVersion):
+    days: list[int] = Field(min_length=1,max_length=7)
+    action: str
+    manual: bool = False
+    reason: str = Field(default="",max_length=300)
+
+
+@app.post("/api/campaign/review")
+@idle_only
+def review_selection(change: ReviewSelection):
+    from services.readiness import media_digest
+    from services.studio import candidate
+    from agents.review_packaging_agent import run_review_packaging_agent
+    state = _get_current_state(change.campaign_id,change.revision)
+    if state.get("resume_stage") or not state.get("review_report"):
+        raise HTTPException(409,"Finish generation first.")
+    items = [item for item in state["posts"]+state["reels"] if item["day"] in change.days]
+    if len(items)!=len(set(change.days)) or change.action not in {"approve","reject","undo","lock","unlock","regenerate"}:
+        raise HTTPException(422,"Check your selection.")
+    for item in items:
+        if item.get("locked") and change.action!="unlock":
+            raise HTTPException(409,"Unlock selected media first.")
+        if change.action=="lock" and not item.get("approved"):
+            raise HTTPException(409,"Only approved media can be locked.")
+        if change.action=="regenerate" and ("video_file_path" in item or item.get("product_names")):
+            raise HTTPException(409,"Select only AI-generated posters to regenerate.")
+        if change.action=="approve":
+            if (item.get("review_issue") or item.get("video_file_path")) and not change.manual:
+                raise HTTPException(409,"Watch selected reels and check flagged designs before approval.")
+            try:
+                if media_digest(item.get("video_file_path") or item["image_file_path"]) != item.get("reviewed_sha256"):
+                    raise HTTPException(409,"Media changed. Revalidate first.")
+                if item.get("thumbnail_file_path") and media_digest(item["thumbnail_file_path"])!=item.get("cover_sha256"):
+                    raise HTTPException(409,"Cover changed. Revalidate first.")
+            except OSError as exc:
+                raise HTTPException(409,"Missing media. Revalidate first.") from exc
+    for item in items:
+        if change.action in ("lock","unlock"):
+            item["locked"] = change.action=="lock"
+        elif change.action=="regenerate":
+            snapshot = {k:v for k,v in item.items() if k not in ("history","approved","accepted_issue","review_issue")}
+            snapshot["archived_at"] = datetime.now(timezone.utc).isoformat()
+            try:
+                updated = tracked(state,candidate,state,item,item["creative_brief"],True)
+            except (ValueError,KeyError,RuntimeError,OSError) as exc:
+                raise HTTPException(422,"Regeneration failed. Your selection was kept.") from exc
+            item.update(updated)
+            item.update(history=[*item.get("history",[]),snapshot],feedback="pending",feedback_reason="",accepted_issue="")
+        else:
+            approving = change.action=="approve"
+            item.update(approved=approving,accepted_issue=item.get("review_issue","") if approving else "",
+                        feedback="rejected" if change.action=="reject" else "pending",
+                        feedback_reason=change.reason.strip() if change.action=="reject" else "")
+    if change.action=="regenerate":
+        tracked(state,run_review_packaging_agent,state,repair=False,visual_days=set(change.days))
+    save_state_to_db(SESSION_ID,state)
+    return {"state":state}
+
+
+@app.get("/api/library")
+def media_library():
+    from services.library import media
+    return list(media())
+
+
+@app.post("/api/library/{action}")
+@idle_only
+def library_action(action: str, change: CampaignVersion):
+    from services.library import duplicate,purge
+    state = load_state_from_db("campaign:"+change.campaign_id)
+    if not state or state.get("revision")!=change.revision:
+        raise HTTPException(409,"Refresh campaign history and retry.")
+    if action=="duplicate" and not state.get("trashed"):
+        return {"id":duplicate(state)}
+    if action=="purge" and state.get("trashed"):
+        purge(state)
+    elif action in ("trash","restore"):
+        state["trashed"] = action=="trash"
+        save_state_to_db("campaign:"+change.campaign_id,state)
+    else:
+        raise HTTPException(422,"Invalid action.")
+    return {"ok":True}
+
+
+class ProfileList(BaseModel):
+    selected: str
+    items: list[dict] = Field(max_length=100)
+    revision: int = 0
+
+
+@app.get("/api/brands")
+def profiles():
+    return load_state_from_db("profiles") or {"items":[], "selected":"", "revision":0}
+
+
+@app.put("/api/brands")
+def save_profiles(data:ProfileList):
+    with _THREAD_LOCK:
+        if profiles()["revision"]!=data.revision:
+            raise HTTPException(409,"Brands changed in another tab. Refresh before saving.")
+        if len(data.model_dump_json())>16000000:
+            raise HTTPException(413,"Brand library too large.")
+        for item in data.items:
+            try:
+                BrandProfile.model_validate(item)
+            except ValueError as exc:
+                raise HTTPException(422,"Check profile details and media settings.") from exc
+        result=data.model_dump()
+        result["revision"]+=1
+        save_state_to_db("profiles",result)
+        return result

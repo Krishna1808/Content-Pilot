@@ -90,6 +90,8 @@ export function Schedule(props: Props) {
 
 export function ReelEditor(props:Props & {reel:ReelAsset}) {
   const {reel} = props;
+  const [durations,trim]=useState(()=>reel.scene_plan?.map(s=>Number(s.duration_sec.toFixed(2)))??[]);
+  const [timed,manual]=useState(false);
   const [scene, select] = useState(0);
   const [busy,setBusy] = useState(false);
   const [error,warn] = useState("");
@@ -100,7 +102,7 @@ export function ReelEditor(props:Props & {reel:ReelAsset}) {
       e.preventDefault();
       const fields = Object.fromEntries(new FormData(e.currentTarget));
       setBusy(true); warn("");
-      try { await save(props,"reels/"+reel.day+"/edit",{...fields, scene:scene || null}); }
+      try { await save(props,"reels/"+reel.day+"/edit",{...fields,durations:timed?durations:null, scene:scene || null}); }
       catch(e) {warn((e as Error).message);}
       finally {setBusy(false);}
     }}>
@@ -108,6 +110,12 @@ export function ReelEditor(props:Props & {reel:ReelAsset}) {
         <label>Opening title<input name="opening" required maxLength={70} defaultValue={reel.scene_plan[0]?.subtitle}/></label>
         <label>Narration and synced subtitles<textarea name="voice" required maxLength={1600} rows={5} defaultValue={reel.voiceover_text}/></label>
         <label>Closing title<input name="closing" required maxLength={70} defaultValue={reel.scene_plan.at(-1)?.subtitle}/></label>
+        <strong>Shot timing · {durations.reduce((a,b)=>a+b,0).toFixed(1)}s</strong>
+        <div className="flex gap-1">{durations.map((n,i)=><span key={i} style={{flex:n,background:"var(--soft)",padding:6}}>{i+1}</span>)}</div>
+        {durations.map((n,i)=><label key={i}>Shot {i+1} · {n}s
+          <input type="range" min="1.5" max="60" step=".1" value={n} onChange={e=>{manual(true);trim(durations.map((v,j)=>i===j?Number(e.target.value):v));}}/>
+        </label>)}
+        <small>Changing timing overrides automatic cuts. The last shot extends to preserve narration and the 15-second minimum.</small>
         <label>Images<select value={scene} onChange={e=>select(Number(e.target.value))}>
           <option value={0}>Keep all shots</option>
           {reel.scene_plan.map(s=><option key={s.scene} value={s.scene}>Replace shot {s.scene} · {s.role}</option>)}

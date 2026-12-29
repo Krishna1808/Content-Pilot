@@ -1,4 +1,6 @@
 "use client";
+import { AllMedia, JobControls } from "../components/Controls";
+import { API_BASE_URL } from "../services/api";
 import { CampaignHistory } from "../components/CampaignHistory";
 import { BrandKit, storageKey, type Profiles } from "../components/BrandKit";
 
@@ -36,9 +38,13 @@ export default function WorkspacePage() {
     }
     return {items: [], selected: ""};
   });
-  function saveProfiles(next: Profiles) {
-    localStorage.setItem(storageKey, JSON.stringify(next));
-    setProfiles(next);
+  async function saveProfiles(next: Profiles) {
+    const response=await fetch(API_BASE_URL+"/api/brands",{method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...next,revision:profiles.revision??0})});
+    if(!response.ok)throw Error("Brand save failed. Refresh to check for changes in another tab.");
+    const saved=await response.json();
+    setProfiles(saved);
+    try {localStorage.setItem(storageKey, JSON.stringify(saved));} catch { /* Server copy is authoritative. */ }
   }
   const brand = profiles.items.find((b) => b.id === profiles.selected);
   const draftKey = brand ? "pilot-brief-" + brand.id : "pilot-brief";
@@ -75,6 +81,9 @@ export default function WorkspacePage() {
       const id = selectedCampaign();
       const data = await getCampaignState();
       if (document.querySelector("dialog[open]")) return;
+      if (id && selectedCampaign()==="" && !data.state.campaign_id) {
+        setState(data.state);setCampaignStatus("idle");setActiveTab("history");return;
+      }
       if (id !== selectedCampaign() || (data.state.campaign_id ?? "") !== id) return;
       setState(previous => previous?.campaign_id === data.state.campaign_id &&
         (previous?.revision ?? 0) > (data.state.revision ?? 0) ? previous : data.state);
@@ -91,6 +100,12 @@ export default function WorkspacePage() {
     const init = async () => {
       setLoading(true);
       try {
+        const brandResponse=await fetch(API_BASE_URL+"/api/brands",{cache:"no-store"});
+        if(brandResponse.ok){
+          const saved=await brandResponse.json();
+          if(saved.revision) setProfiles(saved);
+          else setProfiles(prev=>({...prev,revision:0}));
+        }
         const stateData = await getCampaignState();
         selectCampaign(stateData.state.campaign_id ?? "");
         setState(stateData.state);
@@ -230,6 +245,7 @@ export default function WorkspacePage() {
       running={campaignStatus === "running"}
       online={!!state}
     >
+      {campaignStatus==="running" && state && <JobControls state={state} refresh={syncState}/>}
       {campaignStatus === "running" && state?.progress && (
         <div role="status" className="notice stage-progress">
           <strong>Step {state.progress.step} of {state.progress.total}</strong>
@@ -258,7 +274,7 @@ export default function WorkspacePage() {
           </div>
         )
       )}
-      {activeTab === "spend" && campaignStatus === "idle" && state?.review_report?.ready_for_export && (
+      {activeTab === "spend" && campaignStatus === "idle" && state?.review_report && !state.resume_stage && (
         <div className="notice">
           If a media file changed after approval, check it again before export.
           <button onClick={resumeCampaign}>Revalidate files</button>
@@ -281,8 +297,8 @@ export default function WorkspacePage() {
             <button onClick={resumeCampaign}>Revalidate files</button>
           </> : <>
             {state.review_report.status === "manual" ? "Manual review required" : "Awaiting approval"}
-            {" · "}Days {state.review_report.pending_days.join(", ")}
-            <button onClick={() => setActiveTab("posts")}>Review posts</button>
+            {" · "}Days {[...state.review_report.pending_days,...(state.review_report.pending_reels??[])].sort((a,b)=>a-b).join(", ")}
+            <button onClick={() => setActiveTab("posts")}>Review media</button>
             {state.review_report.status === "manual" &&
               <button onClick={resumeCampaign}>Retry unresolved reviews</button>}
           </>}
@@ -324,6 +340,7 @@ export default function WorkspacePage() {
             archivedCampaigns={archivedCampaigns}
           />
         )}
+        {activeTab === "allmedia" && <AllMedia open={switchCampaign}/>}
         {activeTab === "history" && (
           <CampaignHistory
             active={state?.campaign_id}

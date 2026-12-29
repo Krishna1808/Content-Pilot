@@ -1,3 +1,4 @@
+import { ReviewBar } from "./Controls";
 import { Schedule, ReelEditor } from "./Planning";
 import { StrategyInsights } from "./Insights";
 import Image from "next/image";
@@ -1056,6 +1057,7 @@ export const AssetGalleryView: React.FC<{
         </div>
       </div>
 
+      <ReviewBar state={state} onChange={onChange} />
       {/* Masonry Columns */}
       <div className="columns-1 md:columns-2 gap-6 space-y-6">
         {/* Posts */}
@@ -1126,7 +1128,8 @@ export const AssetGalleryView: React.FC<{
                   <p className="text-xs text-[var(--ink)] font-semibold leading-relaxed">
                     {reel.voiceover_text}
                   </p>
-                  <ReelEditor key={reel.video_file_path} state={state} reel={reel} onChange={onChange} />
+                  <ReviewBar state={state} onChange={onChange} reel={reel}/>
+                  {!reel.locked && <ReelEditor key={reel.video_file_path} state={state} reel={reel} onChange={onChange} />}
                   {reel.scene_plan?.some(scene => scene.role) && (
                     <details className="rounded-xl bg-[var(--canvas)] p-4 text-xs">
                       <summary className="cursor-pointer font-bold">Reel storyboard · {reel.scene_plan.length} shots</summary>
@@ -1178,10 +1181,7 @@ export const SpendHistoryView: React.FC<{
 }> = ({ state, spendLogs }) => {
   const [search, setSearch] = useState<string>("");
   const [zipProgress, setZipProgress] = useState<string | null>(null);
-  const totalCost = spendLogs.reduce(
-    (acc, curr) => acc + Number(curr.cost || 0),
-    0,
-  );
+  const totalCost = state.billing?.estimate_inr;
   const reports = state.review_report;
 
   // Filter logs based on search string
@@ -1234,18 +1234,18 @@ export const SpendHistoryView: React.FC<{
         <section className="rounded-2xl border border-current/10 p-5 space-y-3 bg-[var(--panel)]">
           <h3 className="font-bold">Campaign API usage</h3>
           <p className="text-xs text-[var(--muted)]">
-            Includes retries. Remaining limits are snapshots from the last provider response.
+            Includes retries. Estimates use configured rates for successful calls. Unpriced services are excluded. Remaining limits are snapshots from the last provider response.
             A dash means the provider did not report a value. These figures are not a bill.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left whitespace-nowrap">
-              <thead><tr>{["Service", "Calls", "Retries", "Errors", "Tokens", "Calls left", "Tokens left", "Last response"].map(h =>
+              <thead><tr>{["Service", "Calls", "Retries", "Errors", "Tokens", "Calls left", "Tokens left", "Last response", "Estimated INR"].map(h =>
                 <th className="p-2" key={h}>{h}</th>)}</tr></thead>
               <tbody>{Object.entries(state.api_usage).map(([name, row]) => (
                 <tr key={name} className="border-t border-current/10">
                   <th className="p-2">{name}</th>
                   {[row.requests, row.retries, row.errors, row.tokens, row.remaining_requests,
-                    row.remaining_tokens, row.last_status || "Network error"].map((value, i) =>
+                    row.remaining_tokens, row.last_status || "Network error",state.billing?.by_service[name] ?? "Unknown"].map((value, i) =>
                     <td className="p-2 tabular-nums" key={i}>{value ?? "—"}</td>)}
                 </tr>
               ))}</tbody>
@@ -1362,7 +1362,7 @@ export const SpendHistoryView: React.FC<{
                       </td>
                       <td className="py-3 font-mono text-xs">{log.tool}</td>
                       <td className="py-3 text-right font-semibold font-mono">
-                        ₹{Number(log.cost).toFixed(2)}
+                        {Number(log.cost)>0?"₹"+Number(log.cost).toFixed(2):"Unreported"}
                       </td>
                     </tr>
                   ))}
@@ -1383,11 +1383,11 @@ export const SpendHistoryView: React.FC<{
 
           <div className="p-4 rounded-xl bg-[var(--canvas)] border border-[var(--muted)]/10 flex items-center justify-between mt-4">
             <span className="text-xs font-bold text-[var(--ink)]">
-              Recorded cost · excludes unreported charges
+              Estimated API cost · excludes unpriced usage
             </span>
             <span className="font-sans text-lg font-bold text-[var(--accent)] flex items-center gap-0.5">
               <IndianRupee className="w-4 h-4" />
-              {totalCost.toFixed(2)}
+              {totalCost==null?"Unknown":totalCost.toFixed(4)}
             </span>
           </div>
         </div>

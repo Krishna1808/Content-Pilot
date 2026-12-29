@@ -2,6 +2,7 @@ from contextlib import closing
 import os
 import json
 import sqlite3
+import threading
 from services.readiness import refresh_readiness
 import logging
 from typing import Dict, Any, List, Optional
@@ -42,13 +43,18 @@ def save_state_to_db(session_id: str, state: AgentState):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     if state.get("campaign_id"):
+        from services.usage import summarize
+        state["billing"] = summarize(state.get("api_usage",{}))
         state["revision"] = state.get("revision", 0) + 1
         refresh_readiness(state)
     state_json = json.dumps(state)
-    cursor.execute(
-        "INSERT OR REPLACE INTO workflow_state (id, state_json) VALUES (?, ?)",
-        (session_id, state_json)
-    )
+    # A background save cannot steal another tab's selected campaign.
+    if threading.current_thread().name.startswith("Campaign-") or session_id.startswith("campaign:"):
+        cursor.execute("UPDATE workflow_state SET state_json=? WHERE id=? AND json_extract(state_json,'$.campaign_id')=?",
+                       (state_json,"default_campaign_session",state.get("campaign_id")))
+    else:
+        cursor.execute("INSERT OR REPLACE INTO workflow_state (id,state_json) VALUES (?,?)",
+                       (session_id,state_json))
     if state.get("campaign_id"):
         cursor.execute(
             "INSERT OR REPLACE INTO workflow_state (id, state_json) VALUES (?, ?)",
@@ -58,18 +64,22 @@ def save_state_to_db(session_id: str, state: AgentState):
     conn.close()
 
 
-def brand_memory(brand):
+def brand_memory(brand, limit=3):
     from services.intelligence import snapshot
-    if not brand.get("id"):
+    if not brand.get("id") and not (brand.get("name") and brand.get("location")):
         return []
     init_db()
     with closing(sqlite3.connect(DB_PATH)) as db:
         rows = db.execute("""
             SELECT state_json FROM workflow_state WHERE id LIKE 'campaign:%'
-            AND json_extract(state_json, '$.business_details.id') = ?
+            AND (json_extract(state_json, '$.business_details.id') = ?
+                 OR (coalesce(json_extract(state_json,'$.business_details.id'),'')=''
+                     AND lower(trim(json_extract(state_json,'$.business_details.name')))=lower(trim(?))
+                     AND lower(trim(json_extract(state_json,'$.business_details.location')))=lower(trim(?))))
+            AND coalesce(json_extract(state_json,'$.trashed'),0)=0
             AND json_array_length(state_json, '$.posts') > 0
-            ORDER BY json_extract(state_json, '$.created_at') DESC LIMIT 3
-        """, (brand["id"],))
+            ORDER BY json_extract(state_json, '$.created_at') DESC LIMIT ?
+        """, (brand.get("id") or None,brand.get("name"),brand.get("location"),limit))
         return [snapshot(json.loads(row[0])) for row in rows]
 
 
@@ -84,6 +94,7 @@ def list_campaigns():
             business = state["business_details"]
             refresh_readiness(state)
             report = state.get("review_report")
+            from services.jobs import status as job_status
             status = "Strategy" if state.get("strategy") else "Brief"
             if report:
                 status = "Ready" if report.get("ready_for_export") else "Needs review"
@@ -91,7 +102,7 @@ def list_campaigns():
                 "id": state["campaign_id"], "name": state["campaign_name"],
                 "created": state["created_at"], "brand": business["name"],
                 "brand_id": business.get("id") or business["name"],
-                **metrics(state), "status": status, "posts": len(state.get("posts") or []),
+                "trashed":bool(state.get("trashed")), "revision":state.get("revision",0), **metrics(state), "status": job_status(state["campaign_id"]) or status, "posts": len(state.get("posts") or []),
                 "reels": len(state.get("reels") or []),
             })
     return sorted(results, key=lambda row: row["created"], reverse=True)
@@ -236,7 +247,7 @@ class WorkflowManager:
     def run_from(self, start):
         """Persist the next unfinished stage before any external calls."""
         from services.usage import tracked
-        from services import progress
+        from services import progress, jobs
         phases = [
             [("TrendResearchAgent", run_trend_research_agent),
              ("BusinessAnalysisAgent", run_business_analysis_agent),
@@ -266,6 +277,7 @@ class WorkflowManager:
                 self.save()
                 progress.begin(self.state, index, len(phase))
                 try:
+                    jobs.checkpoint()
                     before = len(self.state["execution_logs"])
                     # Never reuse the cached response that caused a failed stage.
                     if self.state.pop("retry_stage", None) == name:
@@ -278,6 +290,11 @@ class WorkflowManager:
                             self.state["config"] = original
                     else:
                         self.state = tracked(self.state, operation, self.state)
+                    jobs.checkpoint()
+                except jobs.Stopped:
+                    self.state.update(current_agent="None",stage_failure=f"Cancelled during {name}. Retry to restart this stage.")
+                    self.save()
+                    return self.state
                 except Exception as exc:
                     logger.exception("Campaign stage %s interrupted", name)
                     self.state.update(current_agent="None",

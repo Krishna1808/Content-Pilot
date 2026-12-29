@@ -1,0 +1,17 @@
+{$PILOT_DOMAIN} {
+    basic_auth {
+        {$PILOT_LOGIN} {$PILOT_HASH}
+    }
+    header Cache-Control "private, no-store"
+    handle /api/* {
+        reverse_proxy api:8000 {
+            header_up -Authorization
+            header_up X-Pilot-Proxy {$PILOT_PROXY_SECRET}
+        }
+    }
+    handle {
+        reverse_proxy web:3000 {
+            header_up -Authorization
+        }
+    }
+}

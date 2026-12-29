@@ -20,6 +20,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
     cta: brief?.cta ?? "Learn more",
     caption: post.caption,
     product: "",
+    focus_x:brief?.focus_x??50, focus_y:brief?.focus_y??50,
   };
   const [form, setForm] = useState(initial);
   const [discard, setDiscard] = useState(false);
@@ -74,6 +75,8 @@ export function CreativeStudio({state, post, onChange}: Props) {
   }
 
   async function act(action:string) {
+    const reason=action==="reject"?prompt("What should we change next time?",""):"";
+    if(reason===null)return;
     const manual = action === "approve" && !!post.review_issue;
     if (manual && !window.confirm(post.review_issue + "\n\nHave you checked this poster yourself and approved it for export?")) return;
     setBusy(action);
@@ -90,7 +93,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
         return;
       }
       const res=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...JSON.parse(payload),action,manual_review:manual,history_index:selected})});
+        body:JSON.stringify({...JSON.parse(payload),action,reason,manual_review:manual,history_index:selected})});
       const result=await res.json();
       if(!res.ok) throw Error(typeof result.detail==="string"?result.detail:"Please check the fields.");
       onChange(result.state);
@@ -102,6 +105,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
   const primary=button+" bg-[var(--ink)] text-[var(--canvas)]";
   return <>
     {!!post.product_names?.length && <p className="text-xs font-semibold">Brand photos · {post.product_names.join(" + ")}</p>}
+    {post.feedback_reason && <p className="text-xs">Feedback · {post.feedback_reason}</p>}
     <Score review={review} post={post}/>
     {!review && post.review_issue && <p className="text-xs">{post.review_issue}</p>}
     {review && <p className="text-xs leading-relaxed"><strong>{review.item.includes("Groq") ? "Groq" : "Gemini"} · {review.status}</strong> {review.note}</p>}
@@ -140,7 +144,14 @@ export function CreativeStudio({state, post, onChange}: Props) {
       </div>}
       <div className="grid md:grid-cols-2">
         <div className="bg-[var(--canvas)] p-6 grid place-items-center">
-          <Image unoptimized width={1080} height={1350} className="w-full max-w-80 rounded-xl shadow-lg" alt="Poster preview" src={previous ? getAssetUrl(previous.image_file_path) : designChanged && preview || photo}/>
+          <Image unoptimized draggable={false} onPointerDown={e=>{if(!previous)e.currentTarget.setPointerCapture(e.pointerId);}}
+            onPointerMove={e=>{
+              if(previous||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+              const rect=e.currentTarget.getBoundingClientRect();
+              const clamp=(n:number)=>Math.max(0,Math.min(100,Math.round(n)));
+              setForm({...form,focus_x:clamp(100*(e.clientX-rect.left)/rect.width),focus_y:clamp(100*(e.clientY-rect.top)/rect.height)});
+            }}
+            width={1080} height={1350} className="w-full max-w-80 rounded-xl shadow-lg cursor-crosshair touch-none" alt="Poster preview" src={previous ? getAssetUrl(previous.image_file_path) : designChanged && preview || photo}/>
         </div>
         {previous ? <div className="p-5 space-y-4 text-sm">
           <h3 className="font-bold">Saved version {(selected ?? 0)+1}</h3>
@@ -158,8 +169,12 @@ export function CreativeStudio({state, post, onChange}: Props) {
               {state.media.products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>}
+          <div>Drag on the preview to move the crop focus. Only cropped axes change.
+            {(["focus_x","focus_y"] as const).map(k=><label key={k} className="grid gap-1 mt-2">{k==="focus_x"?"Horizontal":"Vertical"} · {form[k]}%
+            <input type="range" min="0" max="100" value={form[k]} onChange={e=>setForm({...form,[k]:Number(e.target.value)})}/></label>)}
+          </div>
           <div className="grid grid-cols-3 gap-2">
-            {["cover","split","arch","frame","banner","circle","journal","postcard"].map(layout=>
+            {["cover","split","arch","frame","banner","circle","journal","postcard","triptych","ticket"].map(layout=>
               <button key={layout} aria-pressed={form.layout===layout} className={(form.layout===layout?primary:button)+" capitalize"} onClick={()=>setForm({...form,layout})}>{layout}</button>)}
           </div>
           {(["headline","cta","caption"] as const).map(k=><label key={k} className="grid gap-1">

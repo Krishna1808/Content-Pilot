@@ -17,7 +17,7 @@ export const blankBrand = {
   typography: "Editorial",
 };
 export type Brand = typeof blankBrand & { media?: Settings };
-export type Profiles = { items: Brand[]; selected: string };
+export type Profiles = { revision?:number; items: Brand[]; selected: string };
 export const storageKey = "content-pilot-brands-v1";
 const inputs = [
   ["name", "Brand name", "e.g. Field Notes"],
@@ -38,7 +38,7 @@ export function BrandKit({
   go,
 }: {
   profiles: Profiles;
-  save: (next: Profiles) => void;
+  save: (next: Profiles) => Promise<void>;
   go: (id: string) => void;
 }) {
   const current = profiles.items.find((b) => b.id === profiles.selected);
@@ -50,7 +50,7 @@ export function BrandKit({
     notify("");
   }
   function choose(next: Brand) {
-    if (uploading) return notify("Wait for the soundtrack upload to finish.");
+    if (uploading) return notify("Wait for the media upload to finish.");
     const original =
       profiles.items.find((b) => b.id === draft.id) || blankBrand;
     if (
@@ -66,7 +66,7 @@ export function BrandKit({
     <div className="kit">
       <h1>Brand Kit</h1>
       <p>
-        Save your brand identity on this browser. Choose a profile for your next
+        Save your brand identity in this workspace. Choose a profile for your next
         campaign.
       </p>
       <div className="actions">
@@ -85,7 +85,7 @@ export function BrandKit({
         </button>
       </div>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           if (uploading) return;
           const item = { ...draft, id: draft.id || crypto.randomUUID() };
@@ -102,7 +102,7 @@ export function BrandKit({
           )
             return notify("This brand name is already in use.");
           try {
-            save({
+            await save({
               items: [...profiles.items.filter((b) => b.id !== item.id), item],
               selected: item.id,
             });
@@ -110,7 +110,7 @@ export function BrandKit({
             notify("Saved for your next campaign.");
           } catch {
             notify(
-              "Unable to save. Check browser storage or use a smaller logo.",
+              "Unable to save. Check the connection and refresh if another tab changed your brands.",
             );
           }
         }}

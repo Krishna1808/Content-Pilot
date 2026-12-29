@@ -7,7 +7,7 @@ from agents.reel_plan import direction, storyboard
 from agents.branding import Media, MUSIC
 from services.products import matches, compose
 from agents.reel_effects import make_cover, overlays, sentence_times, soundtrack
-from moviepy import ImageClip, AudioFileClip, CompositeVideoClip, CompositeAudioClip
+from moviepy import VideoFileClip, vfx, ImageClip, AudioFileClip, CompositeVideoClip, CompositeAudioClip
 from moviepy.video.fx import CrossFadeIn
 from agents.state_model import AgentState
 import agents.llm_helper as llm_helper
@@ -152,7 +152,8 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
                 
             try:
                 # Synchronously run async TTS communicate call
-                asyncio.run(generate_voice())
+                from services.usage import measured
+                measured("Edge narration",asyncio.run,generate_voice())
             except RuntimeError:
                 # Event loop already exists in this background worker thread
                 loop = asyncio.new_event_loop()
@@ -172,7 +173,7 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
         scene_clips = []
         scene_files = []
         
-        scene_plan = storyboard(scene_plan, day_data, max(options.duration, audio_duration),
+        scene_plan = storyboard(scene_plan, day_data, audio_duration if scene_plan[0].get("manual_timing") else max(options.duration,audio_duration),
                                 sentence_times(voiceover_text, words))
         cover_path = os.path.join(outputs_dir, f"day_{day_num}_cover.png")
         overlap = 0.5
@@ -195,8 +196,15 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
             else:
                 products = matches(state, raw_prompt, scene.get("description"), scene.get("products"))
                 scene["product_names"] = [p["name"] for p in products]
-                success = (compose(products, (1080,1920), scene_img_path) if products else
-                           img_generator.generate(boosted_scene_prompt, (1080, 1920), scene_img_path))
+                if len(products)==1 and products[0].get("clip"):
+                    import shutil
+                    from services.products import path
+                    scene_img_path = scene_files[-1] = scene_img_path[:-4]+".mp4"
+                    shutil.copyfile(path(products[0]["clip"]).with_suffix(".mp4"),scene_img_path)
+                    success = True
+                else:
+                    success = (compose(products, (1080,1920), scene_img_path,scene_num-1) if products else
+                               img_generator.generate(boosted_scene_prompt, (1080, 1920), scene_img_path))
             
             if not success:
                 logger.warning(f"Failed to generate background for Day {day_num} Scene {scene_num}. Resorting to local PIL backdrop.")
@@ -206,14 +214,11 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
                 
             # Compile scene clip
             try:
-                # Load image and set duration
-                clip = ImageClip(scene_img_path).with_duration(adjusted_dur)
-                
-                # Apply slow Ken Burns zoom
-                clip = apply_zoom(clip, (scene_num-1) % 4)
-                
-
-                
+                if scene_img_path.endswith(".mp4"):
+                    clip = VideoFileClip(scene_img_path,audio=False).with_effects([vfx.Loop(duration=adjusted_dur)])
+                else:
+                    clip = ImageClip(scene_img_path).with_duration(adjusted_dur)
+                    clip = apply_zoom(clip, (scene_num-1) % 4)
                 scene_clips.append(clip)
             except Exception as clip_err:
                 issues.append(f"Scene {scene_num} could not be rendered")

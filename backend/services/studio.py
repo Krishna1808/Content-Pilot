@@ -86,7 +86,8 @@ def inspect_posts(state, posts, repair):
                     continue
                 post = next(p for p in posts if p["day"] == day)
                 post["repair"]["result"] = "replaced"
-                post.update(replacements[day], reviewed_sha256=digest)
+                from services.media_checks import fingerprint
+                post.update(replacements[day], reviewed_sha256=digest, fingerprint=fingerprint(replacements[day]["image_file_path"]))
                 check.clear()
                 check.update(result)
                 check["note"] = "Regenerated once. " + check["note"]

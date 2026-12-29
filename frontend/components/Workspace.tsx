@@ -56,6 +56,7 @@ const tabs = [
   ["strategy", "Strategy", Compass],
   ["calendar", "Content calendar", CalendarDays],
   ["posts", "Media library", Images],
+  ["allmedia", "All campaigns’ media", Layers],
   ["workflow", "AI activity", Activity],
   ["spend", "Costs & exports", Receipt],
 ] as const;
@@ -206,7 +207,7 @@ export function Home({
     {
       icon: Receipt,
       name: s.api_usage ? "API calls" : "Recorded cost",
-      value: s.api_usage ? Object.values(s.api_usage).reduce((n, row) => n + row.requests, 0) : "₹" + cost.toFixed(2),
+      value: s.api_usage ? Object.values(s.api_usage).reduce((n, row) => n + row.requests, 0) : cost > 0 ? "₹" + cost.toFixed(2) : "Unreported",
       to: "spend",
     },
   ];

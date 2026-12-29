@@ -107,9 +107,8 @@ class CampaignTests(unittest.TestCase):
             rows = client.get("/api/campaigns").json()
             self.assertEqual({row["brand_id"] for row in rows}, {"Paper", "Ink"})
             endpoint = "/api/campaigns/" + first["campaign_id"] + "/open"
-            with patch.object(main, "_RUNNING_THREAD") as worker:
-                worker.is_alive.return_value = True
-                self.assertEqual(client.post(endpoint).status_code, 409)
+            with patch("services.jobs.status",return_value="running"):
+                self.assertEqual(client.post(endpoint).json()["status"],"running")
             restored = client.post(endpoint).json()["state"]
             self.assertEqual(restored["campaign_name"], "Paper launch")
             self.assertTrue(Path(restored["posts"][0]["image_file_path"]).is_file())

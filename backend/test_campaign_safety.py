@@ -36,7 +36,7 @@ class CampaignSafetyTests(unittest.TestCase):
                 if day in (2, 5):
                     file = folder / f"{day}.mp4"
                     file.write_bytes(b"reel")
-                    reels.append(dict(day=day, video_file_path=str(file),reviewed_sha256=media_digest(file), script="test", voiceover_text="test"))
+                    reels.append(dict(day=day, approved=True, video_file_path=str(file),reviewed_sha256=media_digest(file), script="test", voiceover_text="test"))
                 else:
                     file = folder / f"{day}.png"
                     Image.new("RGB", (1080, 1350)).save(file)

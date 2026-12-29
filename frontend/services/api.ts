@@ -7,7 +7,7 @@ import {
   ExecutionLogEntry,
 } from "./types";
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_SAME_ORIGIN === "1" ? "" : process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 const tabKey = "content-pilot-active-campaign";
 export const selectCampaign = (id: string) => sessionStorage.setItem(tabKey, id);
@@ -21,6 +21,10 @@ export const getCampaignState = async (): Promise<CampaignStateResponse> => {
   const res = await fetch(`${API_BASE_URL}/api/campaign/state${scope()}`, {
     cache: "no-store",
   });
+  if(res.status===404 && selectedCampaign()){
+    selectCampaign("");
+    return getCampaignState();
+  }
   if (!res.ok) {
     throw new Error(`Failed to fetch state: ${res.statusText}`);
   }

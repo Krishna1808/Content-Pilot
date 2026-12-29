@@ -1,3 +1,4 @@
+import { send } from "./Controls";
 import { Comparison } from "./Insights";
 import { useEffect, useState } from "react";
 import { ArrowRight, Plus, FolderOpen } from "lucide-react";
@@ -18,6 +19,20 @@ export function CampaignHistory({
   const [rows, setRows] = useState<CampaignSummary[] | null>(null);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [trash,bin]=useState(false);
+  const [working,work]=useState(false);
+  async function manage(row:CampaignSummary,action:string){
+    if(action==="trash"&&!confirm("Move "+row.name+" to trash? Its media will be hidden until restored."))return;
+    if(action==="purge"&&prompt("Permanently delete the campaign and its local media? Type DELETE to confirm.")!=="DELETE")return;
+    work(true);setError("");
+    try{
+      const result=await send("/api/library/"+action,{campaign_id:row.id,revision:row.revision});
+      setRows(await campaignHistory());
+      if(action==="duplicate")select(result.id);
+      if(action==="trash"&&active===row.id)select();
+    }catch(e){setError((e as Error).message);}
+    finally{work(false);}
+  }
   const [brand, setBrand] = useState("");
   useEffect(() => {
     if (!online) return;
@@ -42,7 +57,7 @@ export function CampaignHistory({
   );
   const filtered = rows?.filter(
     (row) =>
-      (!brand || brand === row.brand_id) &&
+      !!row.trashed===trash && (!brand || brand === row.brand_id) &&
       (row.name + " " + row.brand)
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -78,16 +93,16 @@ export function CampaignHistory({
                 </option>
               ))}
             </select>
-            <button className="save" disabled={busy} onClick={() => select()}>
+            <button aria-pressed={trash} onClick={()=>bin(!trash)}>{trash?"Show active":"Trash"}</button>
+            <button className="save" disabled={working} onClick={() => select()}>
               <Plus size={17} />
               New campaign
             </button>
           </div>
           {filtered && <Comparison rows={filtered} />}
-          {busy && <p>Campaign switching resumes when generation finishes.</p>}
-          {error ? (
-            <p role="alert">{error}</p>
-          ) : !filtered ? (
+          <p>Campaign files · {((filtered??[]).reduce((sum,r)=>sum+(r.bytes??0),0)/1048576).toFixed(1)} MB</p>
+          {error && <p role="alert">{error}</p>}
+          {!filtered ? (
             <p>Loading campaigns…</p>
           ) : !filtered.length ? (
             <p>
@@ -97,10 +112,11 @@ export function CampaignHistory({
             </p>
           ) : (
             filtered.map((row) => (
+              <div key={row.id}>
               <button
                 className="record"
                 key={row.id}
-                disabled={busy}
+                disabled={working||trash}
                 onClick={() => select(row.id)}
               >
                 <FolderOpen />
@@ -122,6 +138,13 @@ export function CampaignHistory({
                 </span>
                 <ArrowRight size={18} />
               </button>
+              <div className="tool-row">
+                <small>{((row.bytes??0)/1048576).toFixed(1)} MB</small>
+                {trash?<><button disabled={working} onClick={()=>manage(row,"restore")}>Restore</button>
+                <button disabled={working} onClick={()=>manage(row,"purge")}>Delete permanently</button></>:
+                <><button disabled={working||!row.reels} onClick={()=>manage(row,"duplicate")}>Duplicate</button>
+                <button disabled={working} onClick={()=>manage(row,"trash")}>Move to trash</button></>}
+              </div></div>
             ))
           )}
         </>
