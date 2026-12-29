@@ -20,6 +20,14 @@ def storyboard(scenes, day, seconds, cues=()):
     count = len(scenes)
     frames = max(360, math.ceil(seconds * 24), count * 36)
     weights = [max(0.1, float(s.get("duration_sec", 3))) for s in scenes]
+    if all(s.get("manual_timing") for s in scenes):
+        cuts=[0]
+        for length in weights:
+            cuts.append(cuts[-1]+round(length*24))
+        cuts[-1]=max(cuts[-1],frames)
+        return [dict(s,scene=i+1, start_sec=cuts[i]/24,duration_sec=(cuts[i+1]-cuts[i])/24,
+                     role="Hook" if i==0 else "Action" if i==count-1 else "Setup" if i==1 else "Detail")
+                for i,s in enumerate(scenes)]
     # Sentence timings only map unambiguously when one sentence matches each shot.
     spoken = len(cues) == count and all(0 <= t < seconds for t in cues)
     cuts = [0]

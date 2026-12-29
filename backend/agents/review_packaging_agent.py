@@ -1,6 +1,7 @@
 from services.progress import detail
 import os
 from services.studio import inspect_posts
+from services.media_checks import fingerprint, inspect_frames
 from services.readiness import media_digest, refresh_readiness
 from PIL import Image
 from moviepy.video.io.ffmpeg_reader import ffmpeg_parse_infos
@@ -128,6 +129,8 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
             if post.get("reviewed_sha256") != digest and visual_days is not None:
                 post.update(approved=False, accepted_issue="")
                 visual_days = visual_days | {day}
+            source = post.get("source_path")
+            post["fingerprint"] = fingerprint(source if source and os.path.isfile(source) else img_path)
             post["reviewed_sha256"] = digest
             valid_images.append(post)
             checks.append(dict(item=f"Day {day} Post Image File", status="pass", note="1080 × 1350 PNG"))
@@ -160,6 +163,7 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
             info = ffmpeg_parse_infos(vid_path)
             if list(info.get("video_size", [])) != [1080, 1920] or info.get("duration", 0) < 14.95 or not info.get("audio_found"):
                 raise ValueError("Expected 1080 × 1920, at least 15 seconds and audio")
+            original = (reel.get("reviewed_sha256"),reel.get("cover_sha256"))
             if reel.get("thumbnail_file_path"):
                 with Image.open(reel["thumbnail_file_path"]) as cover:
                     if cover.size != (1080, 1920) or cover.format != "PNG":
@@ -167,8 +171,17 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
                     cover.verify()
                 reel["cover_sha256"] = media_digest(reel["thumbnail_file_path"])
             reel["reviewed_sha256"] = media_digest(vid_path)
+            if original != (reel["reviewed_sha256"],reel.get("cover_sha256")):
+                reel.update(approved=False,locked=False)
+                reel.pop("frame_warning",None)
+            if "frame_warning" not in reel or reel["frame_warning"]:
+                reel["frame_warning"] = inspect_frames(vid_path,info["duration"])
+            checks.append(dict(item=f"Day {day} Reel frame check",day=day,
+                               status="warning" if reel["frame_warning"] else "pass",
+                               note=reel["frame_warning"] or "12 sampled frames checked for exposure and motion."))
             checks.append(dict(item=f"Day {day} Reel Video File", status="pass", note="Duration, dimensions and audio verified"))
         except Exception as exc:
+            reel.update(approved=False,locked=False)
             checks.append(dict(item=f"Day {day} Reel Video File", status="flag", note=str(exc)))
 
     # 2. Run LLM Compliance Checks (Unsupported Claims Guard)
@@ -240,8 +253,8 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
                     item.get("date"),
                     item.get("agent"),
                     item.get("tool"),
-                    f"{item.get('cost', 0.0):.2f}",
-                    f"{item.get('running_total', 0.0):.2f}"
+                    str(item.get("cost") or "Unreported"),
+                    str(item.get("running_total") or "Unreported")
                 ])
         logger.info(f"Spend log written to {spend_log_file}")
     except Exception as e:

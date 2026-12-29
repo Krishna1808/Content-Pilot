@@ -108,6 +108,12 @@ class PipelineTests(unittest.TestCase):
             r=self.client.post(f"/api/campaign/posts/{p['day']}/studio",json=data)
             self.assertEqual(r.status_code,200)
             s=r.json()["state"]
+        if s["review_report"]["pending_reels"]:
+            self.assertEqual(self.export(s).status_code,409)
+            r = self.client.post("/api/campaign/review",json=dict(
+                self.version(s), action="approve", days=s["review_report"]["pending_reels"], manual=True))
+            self.assertEqual(r.status_code,200)
+            s=r.json()["state"]
         return s
 
     def export(self,s):

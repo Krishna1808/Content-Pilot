@@ -7,7 +7,7 @@ const defaults = {
   posters: true, reels: true, covers: true, corner: "Top right", size: 14, opacity: 85,
   duration: 15, captions: "Highlight", transition: "Crossfade", cover: "Opening",
   voice: 100, rate: 0, volume: 20, mood: "Off",
-  products: [] as {id:string; name:string}[],
+  products: [] as {id:string; name:string; angles?:string[]; clip?:string}[],
   tracks: {} as Record<string, { id: string; name: string }>,
 };
 export type Settings = typeof defaults;
@@ -40,6 +40,16 @@ export function MediaSettings({brand, update, busy, setBusy}: {busy: boolean; se
   );
   const name = product.trim();
   const duplicate = s.products.some(p=>p.name.toLowerCase()===name.toLowerCase());
+  async function addSource(file:File,id:string,video:boolean){
+    photoWarning("");setBusy(true);
+    try{
+      const res=await fetch(API_BASE_URL+(video?"/api/product-clips":"/api/products"),{method:"POST",body:file});
+      const result=await res.json();
+      if(!res.ok)throw Error(result.detail||"Upload failed");
+      change({products:s.products.map(p=>p.id!==id?p:video?{...p,clip:result.id}:{...p,angles:[...(p.angles??[]),result.id]})});
+    }catch(e){photoWarning((e as Error).message);}
+    finally{setBusy(false);}
+  }
   async function uploadPhoto(file:File) {
     photoWarning("");
     if (file.size > 10485760) return photoWarning("Choose an image up to 10 MB.");
@@ -76,6 +86,11 @@ export function MediaSettings({brand, update, busy, setBusy}: {busy: boolean; se
         {s.products.map(p=><div key={p.id}>
           <Image width={92} height={92} unoptimized src={API_BASE_URL+"/api/products/"+p.id} alt={p.name}/>
           <strong>{p.name}</strong>
+          {p.angles?.map((id,i)=><button key={id} type="button" onClick={()=>change({products:s.products.map(row=>row.id===p.id?{...row,angles:p.angles?.filter(x=>x!==id)}:row)})}>
+            <Image width={60} height={60} unoptimized src={API_BASE_URL+"/api/products/"+id} alt={"Angle "+(i+1)}/>Remove angle
+          </button>)}
+          {(p.angles?.length??0)<4&&<label>Add angle<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f)void addSource(f,p.id,false);e.target.value="";}}/></label>}
+          {p.clip?<button type="button" onClick={()=>change({products:s.products.map(row=>row.id===p.id?{...row,clip:""}:row)})}>Remove reel clip</button>:<label>Add reel clip<input type="file" accept="video/mp4" onChange={e=>{const f=e.target.files?.[0];if(f)void addSource(f,p.id,true);e.target.value="";}}/></label>}
           <button type="button" aria-label={"Remove "+p.name} onClick={()=>change({products:s.products.filter(item=>item.id!==p.id)})}>Remove</button>
         </div>)}
       </div>
@@ -88,6 +103,8 @@ export function MediaSettings({brand, update, busy, setBusy}: {busy: boolean; se
       </div>}
       {duplicate && <p role="alert">Remove the previous photo first or choose another name.</p>}
       {photoError && <p role="alert">{photoError}</p>}
+      {busy && <p role="status">Processing upload…</p>}
+      <p>Up to four alternate angles per item. Single-product reel shots prefer uploaded MP4 footage (40 MB maximum). The first 30 seconds are cropped vertically, muted and looped as needed.</p>
       <small>JPEG, PNG or WebP · 300 px minimum per side · up to 16 MP and 10 MB. Removing a photo here keeps the file for older campaigns. Save the brand to apply changes.</small>
     </fieldset>
     <div>

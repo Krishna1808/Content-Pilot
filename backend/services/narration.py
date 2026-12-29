@@ -7,6 +7,15 @@ from services.llm_client import LLMClient
 
 
 def usable(lines, seconds):
+    if isinstance(lines,list) and all(isinstance(line,str) for line in lines):
+        normalized = [re.findall(r"\w+",line.lower()) for line in lines]
+        words = sum(normalized,[])
+        if len(set(words)) < 12 or any(len(set(row))<2 for row in normalized):
+            return False
+        if any(len(set(a)&set(b))/max(1,min(len(set(a)),len(set(b)))) >= .8
+               for i,a in enumerate(normalized) for b in normalized[i+1:]):
+            return False
+
     return (isinstance(lines,list) and len(lines) == 4
             and all(isinstance(line,str) and len(line.split()) >= 2 for line in lines)
             and len(lines[0].split()) <= 8

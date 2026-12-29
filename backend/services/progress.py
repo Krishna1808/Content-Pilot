@@ -12,6 +12,8 @@ def begin(state, index, count):
 
 
 def detail(state, message):
+    from services.jobs import checkpoint
+    checkpoint()
     with _lock:
         item = _active.get(state.get("campaign_id"))
         if item:

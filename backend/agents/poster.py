@@ -5,7 +5,7 @@ import re
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 
-LAYOUTS = ("cover", "split", "arch", "frame", "banner", "circle", "journal", "postcard")
+LAYOUTS = ("cover", "split", "arch", "frame", "banner", "circle", "journal", "postcard", "triptych", "ticket")
 
 
 def direct(day, post, brand):
@@ -77,6 +77,9 @@ def render(source, destination, brief, brand, logo=None, media=None):
     cover = style == "cover"
     if style in ("banner", "circle"):
         primary, accent = accent, primary
+    anchor = (brief.get("focus_x",50)/100,brief.get("focus_y",50)/100)
+    def crop(photo,size):
+        return ImageOps.fit(photo,size,Image.Resampling.LANCZOS,centering=anchor)
     with Image.open(source) as photo:
         canvas = Image.new("RGB", (1080, 1350), primary)
         if style in ("journal","postcard"):
@@ -84,7 +87,7 @@ def render(source, destination, brief, brand, logo=None, media=None):
             journal = style == "journal"
             box = (540, 898) if journal else (974, 620)
             origin = (52, 164) if journal else (53, 437)
-            canvas.paste(ImageOps.fit(photo, box), origin)
+            canvas.paste(crop(photo, box), origin)
             headline_box = (630, 204, 396, 765) if journal else (53, 134, 974, 264)
             label(draw, brief["headline"], headline_box, 100, ink(primary),
                   brief["typography"]=="Editorial", 7 if journal else 2)
@@ -107,8 +110,20 @@ def render(source, destination, brief, brand, logo=None, media=None):
             label(draw, brand["name"], (x,32,1027-x,76),42,ink(primary))
             canvas.save(destination,"PNG")
             return
-        if cover:
-            canvas.paste(ImageOps.fit(photo, canvas.size))
+        if style == "triptych":
+            strip = crop(photo, (960, 660))
+            for i in range(3):
+                canvas.paste(strip.crop((320*i,0,320*i+320,660)), (40+340*i,154))
+        elif style == "ticket":
+            mask = Image.new("L", (1000,664), 255)
+            cut = ImageDraw.Draw(mask)
+            for x in (0, 1000):
+                cut.ellipse((x-64,268,x+64,396), fill=0)
+            canvas.paste(crop(photo, mask.size),(40,146),mask)
+            for x in range(48,1030,32):
+                ImageDraw.Draw(canvas).line((x,835,x+16,835),fill=accent,width=4)
+        elif cover:
+            canvas.paste(crop(photo, canvas.size))
         elif style in ("arch", "circle", "frame", "banner"):
             width, height, top = {"arch": (890, 690, 150), "circle": (706, 706, 146),
                                   "frame": (960, 666, 152), "banner": (1080, 650, 425)}[style]
@@ -123,9 +138,9 @@ def render(source, destination, brief, brand, logo=None, media=None):
                 ImageDraw.Draw(canvas).rectangle((46, 138, 1033, 831), outline=accent, width=4)
             if style == "circle":
                 ImageDraw.Draw(canvas).ellipse((175,134,905,864), fill=accent)
-            canvas.paste(ImageOps.fit(photo, mask.size), ((1080-width)//2, top), mask)
+            canvas.paste(crop(photo, mask.size), ((1080-width)//2, top), mask)
         else:
-            canvas.paste(ImageOps.fit(photo, (1080, 670)), (0, 150))
+            canvas.paste(crop(photo, (1080, 670)), (0, 150))
     draw = ImageDraw.Draw(canvas)
     margin = 48 if cover else 0
     if style in ("cover", "split"):

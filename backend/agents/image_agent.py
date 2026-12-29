@@ -61,7 +61,7 @@ def run_image_agent(state: AgentState) -> AgentState:
         previous = next(iter(state.get("memory", [])), {}).get("posts", [])
         last = previous[len(posts_results)].get("layout") if len(previous)>len(posts_results) else None
         if brief["layout"] in used or brief["layout"] == last:
-            alternative = next((style for style in ("journal","postcard",*LAYOUTS)
+            alternative = next((style for style in sorted(LAYOUTS, key=lambda layout: sum(p.get("layout")==layout for p in previous))
                                 if style not in used and style != last), "split")
             brief = direct(day_data, dict(creative_post, layout=alternative), biz)
         used.add(brief["layout"])
@@ -72,7 +72,7 @@ def run_image_agent(state: AgentState) -> AgentState:
         products = matches(state, day_data["topic"], brief["headline"], creative_post.get("products"), optimized_prompt)
         # A tall journal column needs stacked panels instead of a second horizontal crop.
         photo_size = (810, 1347) if brief["layout"] == "journal" and len(products)>1 else (1080, 1350)
-        success = (compose(products, photo_size, source) if products
+        success = (compose(products, photo_size, source, len(posts_results)) if products
                    else generator.generate(boosted_prompt, (1080, 1350), source))
         if success:
             try:

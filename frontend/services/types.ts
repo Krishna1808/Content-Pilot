@@ -87,6 +87,7 @@ export interface ContentPlan {
 }
 
 export interface PostAsset {
+  feedback_reason?:string;
   product_names?: string[];
   repeats?: {field:string; source:string}[];
   feedback?: string;
@@ -94,7 +95,7 @@ export interface PostAsset {
   history?: { image_file_path: string; caption: string; archived_at: string }[];
   approved?: boolean;
   review_issue?: string;
-  creative_brief?: {headline:string; cta:string; layout:string; typography:string; color?:string; accent?:string};
+  creative_brief?: {focus_x?:number;focus_y?:number;headline:string; cta:string; layout:string; typography:string; color?:string; accent?:string};
   day: number;
   image_prompt: string;
   optimized_image_prompt?: string;
@@ -115,6 +116,7 @@ export interface VideoScene {
 }
 
 export interface ReelAsset {
+  approved?:boolean; locked?:boolean; frame_warning?:string; feedback_reason?:string;
   scene_files?: string[];
   history?: {video_file_path:string; voiceover_text:string}[];
   visual_direction?: string;
@@ -139,6 +141,7 @@ export interface ComplianceCheck {
 export interface ReviewReport {
   status: "pending" | "manual" | "verified" | "failed";
   pending_days: number[];
+  pending_reels?: number[];
   needs_integrity_check?: boolean;
   checks: ComplianceCheck[];
   unsupported_claims_flagged: string[];
@@ -149,8 +152,8 @@ export interface SpendLogEntry {
   date: string;
   agent: string;
   tool: string;
-  cost: string | number;
-  running_total: string | number;
+  cost: string | number | null;
+  running_total: string | number | null;
 }
 
 export interface ExecutionLogEntry {
@@ -160,6 +163,7 @@ export interface ExecutionLogEntry {
 }
 
 export interface CampaignSummary {
+  revision:number; trashed?:boolean; bytes?:number;
   quality?: number|null;
   consistency?: number|null;
   approved?: number;
@@ -176,6 +180,8 @@ export interface CampaignSummary {
 }
 
 export interface AgentState {
+  job_mode?:string;
+  billing?:{by_service:Record<string,number>; estimate_inr:number|null; unpriced:string[]};
   media?: { products?: {id:string; name:string}[] };
   progress?: { step:number; total:number; detail:string; elapsed:number };
   memory?: {name:string; topics:string[]; posts:{feedback:string}[]}[];

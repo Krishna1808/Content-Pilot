@@ -17,7 +17,7 @@ class ImageGenerator:
 
 import urllib.parse
 import requests
-from services.usage import post as measured_post
+from services.usage import post as measured_post, measured
 
 # Appended to every image prompt to suppress hallucinated text / watermarks
 NO_TEXT_SUFFIX = ", no text, no letters, no words, no watermark, no logo, no captions, photorealistic"
@@ -42,7 +42,7 @@ class PollinationsImageGenerator(ImageGenerator):
                     f"Attempting image generation via Pollinations AI [Attempt {attempt + 1}/{max_retries}]: "
                     f"{prompt[:50]}..."
                 )
-                response = requests.get(url, timeout=25)
+                response = measured("Pollinations images", requests.get,url, retry=attempt>0,timeout=25)
                 if response.status_code == 200:
                     os.makedirs(os.path.dirname(filepath), exist_ok=True)
                     with open(filepath, "wb") as f:
@@ -96,9 +96,9 @@ class HuggingFaceImageGenerator(ImageGenerator):
                     provider=self.provider,
                     api_key=self.api_key,
                 )
-                image = client.text_to_image(
+                image = measured('Hugging Face images', client.text_to_image,
                     prompt + NO_TEXT_SUFFIX,
-                    model=self.model_id,
+                    retry=attempt>0, model=self.model_id,
                     width=size[0],
                     height=size[1],
                 )

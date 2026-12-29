@@ -118,7 +118,8 @@ class LLMClient:
                         if self.provider and self.provider.strip().lower() != "none":
                             client_kwargs["provider"] = self.provider
                         client = InferenceClient(**client_kwargs)
-                        response = client.chat_completion(
+                        from services.usage import measured
+                        response = measured("Hugging Face text",client.chat_completion,retry=attempt>0,
                             messages=[
                                 {"role": "system", "content": system_prompt},
                                 {"role": "user", "content": user_prompt},

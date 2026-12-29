@@ -2,6 +2,9 @@
 from contextvars import ContextVar
 from threading import Lock
 import time
+import os
+import json
+import math
 
 import requests
 
@@ -23,13 +26,15 @@ def _record(name, response, start, retry):
         return
     status = response.status_code if response is not None else 0
     tokens = None
+    split = {}
     headers = {}
     if response is not None:
         headers = response.headers
         if status == 200 and name != "Cloudflare images":
             try:
                 body = response.json()
-                tokens = (body.get("usage") or {}).get("total_tokens")
+                split = body.get("usage") or body.get("usageMetadata") or {}
+                tokens = split.get("total_tokens")
                 if tokens is None:
                     tokens = (body.get("usageMetadata") or {}).get("totalTokenCount")
             except (AttributeError, ValueError, TypeError):
@@ -41,6 +46,13 @@ def _record(name, response, start, retry):
         row["errors"] += int(status != 200)
         row["elapsed_ms"] += round(1000 * (time.monotonic() - start))
         row["last_status"] = status
+        if status==200:
+            row["successes"] = row.get("successes",0)+1
+            prompt = split.get("prompt_tokens",split.get("promptTokenCount")) if isinstance(split,dict) else None
+            if isinstance(tokens,int) and isinstance(prompt,int) and 0<=prompt<=tokens:
+                row["input_tokens"] = row.get("input_tokens",0)+prompt
+                row["output_tokens"] = row.get("output_tokens",0)+tokens-prompt
+                row["metered"] = row.get("metered",0)+1
         if isinstance(tokens, int):
             row["tokens"] = row.get("tokens", 0) + tokens
         for kind in ("requests", "tokens"):
@@ -82,3 +94,49 @@ def vision_post(name, *args, **kwargs):
             elif result.status_code == 429:
                 delay = 2
         time.sleep(delay)
+
+
+def summarize(usage):
+    """Estimate successful API calls from operator-supplied INR rates only."""
+    try:
+        rates = json.loads(os.getenv("PILOT_RATES_INR","{}"))
+    except ValueError:
+        rates = {}
+    estimates = {}
+    for name,row in usage.items():
+        rate = rates.get(name) if isinstance(rates,dict) else None
+        calls = row.get("successes")
+        if not calls or not isinstance(rate,dict):
+            continue
+        if not all(type(n) in (float,int) and math.isfinite(n) and n>=0 for n in rate.values()):
+            continue
+        amount = rate.get("per_call",0)*calls
+        if "input_million" in rate or "output_million" in rate:
+            if row.get("metered")!=calls or not {"input_million","output_million"}<=rate.keys():
+                continue
+            amount += (row["input_tokens"]*rate["input_million"]+row["output_tokens"]*rate["output_million"])/1e6
+        elif "per_call" not in rate:
+            continue
+        estimates[name] = round(amount,6)
+    return dict(by_service=estimates, estimate_inr=round(sum(estimates.values()),6) if estimates else None,
+                unpriced=sorted(set(usage)-set(estimates)))
+
+
+def measured(name, fn, *args, retry=False, **kwargs):
+    """Count SDK calls and narration without retaining any request content."""
+    start = time.monotonic()
+    response = None
+    try:
+        result = fn(*args,**kwargs)
+        info = getattr(result,"usage",None)
+        class Success:
+            headers = {}
+            status_code = 200
+            @staticmethod
+            def json():
+                return {"usage":dict(total_tokens=getattr(info,"total_tokens",None),
+                                     prompt_tokens=getattr(info,"prompt_tokens",None))}
+        response = result if isinstance(result,requests.Response) else Success()
+        return result
+    finally:
+        _record(name,response,start,retry)

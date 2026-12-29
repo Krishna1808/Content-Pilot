@@ -48,10 +48,13 @@ def refresh_readiness(state):
             post["approved"] = False
             manual = True
         if not post.get("approved"):
+            post["locked"] = False
             pending.append(day)
+    pending_reels = [r["day"] for r in state.get("reels") or [] if not r.get("approved")]
+    report["pending_reels"] = pending_reels
     needs_integrity_check = any(not asset.get("reviewed_sha256")
                                 for asset in posts + (state.get("reels") or []))
     report.update(pending_days=pending, needs_integrity_check=needs_integrity_check,
                   status="failed" if failed else "manual" if manual or needs_integrity_check else
-                         "pending" if pending else "verified",
-                  ready_for_export=not failed and not pending and not needs_integrity_check)
+                         "pending" if pending or pending_reels else "verified",
+                  ready_for_export=not failed and not pending and not pending_reels and not needs_integrity_check)
