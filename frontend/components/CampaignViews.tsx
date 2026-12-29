@@ -1,3 +1,5 @@
+import { Schedule, ReelEditor } from "./Planning";
+import { StrategyInsights } from "./Insights";
 import Image from "next/image";
 import { CreativeStudio } from "./CreativeStudio";
 import { Home, templates } from "./Workspace";
@@ -658,6 +660,7 @@ export const StrategyGateView: React.FC<{
           generation.
         </p>
       </div>
+      <StrategyInsights state={state} />
 
       <AnimatePresence mode="wait">
         {status === "running" ? (
@@ -829,8 +832,8 @@ export const StrategyGateView: React.FC<{
    ========================================== */
 export const ContentCalendarView: React.FC<{
   state: AgentState;
-  onNavigate: (tab: string) => void;
-}> = ({ state }) => {
+  onChange: (state: AgentState) => void;
+}> = ({ state, onChange }) => {
   const days = state.content_plan?.days || [];
   const posts = state.posts || [];
   const reels = state.reels || [];
@@ -862,6 +865,7 @@ export const ContentCalendarView: React.FC<{
         </p>
       </div>
 
+      <Schedule state={state} onChange={onChange} />
       <div className="space-y-6 max-w-5xl mx-auto">
         {days.map((day, idx) => {
           const post =
@@ -1080,7 +1084,7 @@ export const AssetGalleryView: React.FC<{
                   </p>
                   <div className="flex items-center justify-between border-t border-[var(--muted)]/8 pt-3">
                     <span className="text-xs font-bold text-[var(--muted)] font-mono leading-none">
-                      {post.approved ? "APPROVED" : "POST IMAGE"}
+                      {post.locked ? "LOCKED" : post.approved ? "APPROVED" : post.feedback === "rejected" ? "REJECTED" : "POST IMAGE"}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <CopyButton text={post.caption} />
@@ -1122,6 +1126,7 @@ export const AssetGalleryView: React.FC<{
                   <p className="text-xs text-[var(--ink)] font-semibold leading-relaxed">
                     {reel.voiceover_text}
                   </p>
+                  <ReelEditor key={reel.video_file_path} state={state} reel={reel} onChange={onChange} />
                   {reel.scene_plan?.some(scene => scene.role) && (
                     <details className="rounded-xl bg-[var(--canvas)] p-4 text-xs">
                       <summary className="cursor-pointer font-bold">Reel storyboard · {reel.scene_plan.length} shots</summary>

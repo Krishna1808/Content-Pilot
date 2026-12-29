@@ -1,3 +1,4 @@
+import { Overview } from "./Insights";
 import Image from "next/image";
 import { History } from "lucide-react";
 import { Palette } from "lucide-react";
@@ -273,6 +274,7 @@ export function Home({
           </button>
         ))}
       </div>
+      <Overview state={s} />
       {s.posts?.length ? (
         <>
           <h2>Latest creatives</h2>

@@ -52,6 +52,21 @@ class StudioTests(unittest.TestCase):
             review.assert_called_once_with(self.state, repair=False, visual_days={2})
             self.assertEqual(send(action="save").status_code, 409)
 
+    def test_lock_and_feedback(self):
+        client = TestClient(main.app)
+        def send(action):
+            return client.post("/api/campaign/posts/2/studio", json=dict(self.data, action=action))
+        with patch.object(main, "_get_current_state", return_value=self.state), patch.object(
+                main, "save_state_to_db"):
+            self.assertEqual(send("reject").json()["state"]["posts"][0]["feedback"], "rejected")
+            self.assertEqual(send("lock").status_code, 409)
+            self.assertEqual(send("approve").status_code, 200)
+            self.assertEqual(send("lock").status_code, 200)
+            for action in ("restore", "save", "regenerate", "unapprove", "reject"):
+                self.assertEqual(send(action).status_code, 409)
+            self.assertEqual(send("unlock").status_code, 200)
+            self.assertEqual(send("unapprove").status_code, 200)
+
     def test_repair(self):
         new = str(Path(self.post["image_file_path"]).with_name("replacement.png"))
         Image.new("RGB", (1080, 1350), "blue").save(new)

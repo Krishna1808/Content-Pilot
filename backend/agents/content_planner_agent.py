@@ -1,4 +1,5 @@
 import json
+from services.intelligence import guidance, schedule
 import logging
 from agents.state_model import AgentState
 from agents.template_manager import load_template
@@ -9,12 +10,15 @@ logger = logging.getLogger("ContentPilot.ContentPlannerAgent")
 
 def run_content_planner_agent(state: AgentState) -> AgentState:
     logger.info("Starting Content Planner Agent...")
-    strategy = state["strategy"]
+    strategy = {k:v for k,v in state["strategy"].items() if k != "recommendations"}
     business_analysis = state["business_analysis"]
     config = state["config"]
     
     # Load templates
     system_prompt = load_template("content_planner", "system")
+    system_prompt += (" For each day add a suggested posting time in posting_time (24-hour HH:MM) "
+                      "and a brief timing_reason based on audience routine. In seasonal_idea suggest "
+                      "a relevant seasonal or festival angle to verify locally, without asserting dates or offers.")
     user_prompt = load_template("content_planner", "user",
                                 strategy=json.dumps(strategy, indent=2),
                                 business_analysis=json.dumps(business_analysis, indent=2))
@@ -25,7 +29,7 @@ def run_content_planner_agent(state: AgentState) -> AgentState:
             result_json = LLMClient("business", config).generate_json(
                 agent_name="ContentPlannerAgent",
                 system_prompt=system_prompt,
-                user_prompt=user_prompt + (f"\n\nRetry Attempt {attempt + 1}: Ensure exactly 7 entries are returned in the 'days' array. Make sure 5 entries are format 'post' and 2 are format 'reel'." if attempt > 0 else ""),
+                user_prompt=user_prompt + guidance(state) + (f"\n\nRetry Attempt {attempt + 1}: Ensure exactly 7 entries are returned in the 'days' array. Make sure 5 entries are format 'post' and 2 are format 'reel'." if attempt > 0 else ""),
             )
             
             # Strict validation
@@ -45,6 +49,7 @@ def run_content_planner_agent(state: AgentState) -> AgentState:
                 if not all(isinstance(day.get(key), str) and day[key].strip()
                            for key in ("hook", "topic", "content_idea", "cta")):
                     raise ValueError("Incomplete calendar entry")
+            schedule(days, state.get("created_at"))
             state["content_plan"] = result_json
             state["execution_logs"].append({
                 "agent": "ContentPlannerAgent",
@@ -76,6 +81,7 @@ def run_content_planner_agent(state: AgentState) -> AgentState:
                          business_insight=strategy["objective"])
                     for i, (topic, hook, idea) in enumerate(ideas, 1)
                 ]}
+                schedule(state["content_plan"]["days"], state.get("created_at"))
                 state["execution_logs"].append(dict(agent="ContentPlannerAgent",
                     status="failed", message=f"Using a draft calendar from the profile. {e}"))
                 break

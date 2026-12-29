@@ -1,3 +1,4 @@
+import { Score } from "./Insights";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { API_BASE_URL, getAssetUrl } from "../services/api";
@@ -99,11 +100,14 @@ export function CreativeStudio({state, post, onChange}: Props) {
   const button="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-bold border border-current/20 disabled:opacity-50";
   const primary=button+" bg-[var(--ink)] text-[var(--canvas)]";
   return <>
+    <Score review={review} post={post}/>
     {!review && post.review_issue && <p className="text-xs">{post.review_issue}</p>}
     {review && <p className="text-xs leading-relaxed"><strong>{review.item.includes("Groq") ? "Groq" : "Gemini"} · {review.status}</strong> {review.note}</p>}
     <div className="flex flex-wrap gap-2">
-      <button disabled={!!busy} className={primary} onClick={()=>{setForm(initial);setSelected(null);setDiscard(false);setError("");setPreview("");setOpen(true);dialog.current?.showModal();}}><SlidersHorizontal size={14}/>Edit post</button>
-      <button disabled={!!busy} className={button} onClick={()=>act(post.approved?"unapprove":"approve")}>{post.approved?"Undo approval":post.review_issue?"Approve manually":"Approve"}</button>
+      <button disabled={!!busy || post.locked} className={primary} onClick={()=>{setForm(initial);setSelected(null);setDiscard(false);setError("");setPreview("");setOpen(true);dialog.current?.showModal();}}><SlidersHorizontal size={14}/>Edit post</button>
+      <button disabled={!!busy || post.locked} className={button} onClick={()=>act(post.approved?"unapprove":"approve")}>{post.approved?"Undo approval":post.review_issue?"Approve manually":"Approve"}</button>
+      {post.approved ? <button disabled={!!busy} className={button} onClick={()=>act(post.locked?"unlock":"lock")}>{post.locked?"Unlock":"Lock post"}</button> :
+        <button disabled={!!busy} className={button} onClick={()=>act(post.feedback==="rejected"?"unapprove":"reject")}>{post.feedback==="rejected"?"Undo rejection":"Reject"}</button>}
       <button disabled={!!busy} className={button} onClick={()=>act("download")}><Download size={14}/>PNG</button>
     </div>
     {!open && error && <p role="alert">{error}</p>}

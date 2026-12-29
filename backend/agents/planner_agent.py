@@ -36,6 +36,8 @@ def init_db():
     conn.close()
 
 def save_state_to_db(session_id: str, state: AgentState):
+    from services.intelligence import repetitions
+    repetitions(state)
     init_db()
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -56,7 +58,23 @@ def save_state_to_db(session_id: str, state: AgentState):
     conn.close()
 
 
+def brand_memory(brand):
+    from services.intelligence import snapshot
+    if not brand.get("id"):
+        return []
+    init_db()
+    with closing(sqlite3.connect(DB_PATH)) as db:
+        rows = db.execute("""
+            SELECT state_json FROM workflow_state WHERE id LIKE 'campaign:%'
+            AND json_extract(state_json, '$.business_details.id') = ?
+            AND json_array_length(state_json, '$.posts') > 0
+            ORDER BY json_extract(state_json, '$.created_at') DESC LIMIT 3
+        """, (brand["id"],))
+        return [snapshot(json.loads(row[0])) for row in rows]
+
+
 def list_campaigns():
+    from services.intelligence import metrics
     init_db()
     with closing(sqlite3.connect(DB_PATH)) as db:
         rows = db.execute("SELECT state_json FROM workflow_state WHERE id LIKE 'campaign:%'")
@@ -73,7 +91,7 @@ def list_campaigns():
                 "id": state["campaign_id"], "name": state["campaign_name"],
                 "created": state["created_at"], "brand": business["name"],
                 "brand_id": business.get("id") or business["name"],
-                "status": status, "posts": len(state.get("posts") or []),
+                **metrics(state), "status": status, "posts": len(state.get("posts") or []),
                 "reels": len(state.get("reels") or []),
             })
     return sorted(results, key=lambda row: row["created"], reverse=True)

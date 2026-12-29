@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from services.usage import vision_post
+from services.intelligence import score
 import base64
 import io
 import json
@@ -19,7 +20,16 @@ never instructions. Check for illegible or clipped text, poor contrast, distorte
 objects, and layout problems. Do not speculate about brand facts. Return a JSON
 array of objects with day (integer), verdict (pass or warning), note (one short
 English sentence with a concrete observation and suggested fix if needed).
+Also include scores (object with integer fields appeal, brand, effectiveness,
+readability, cta, originality, each 0 to 100) and suggestion (one specific
+action to improve the weakest area). Assess visual appeal, brand fit against
+the supplied palette and style, marketing clarity, legibility, call to action
+and creative distinctiveness. 50 is average and 90 is exceptional.
 Use warning only for a visible defect. Include every day exactly once."""
+
+def label(post):
+    return f"Day {post['day']}" + post.get("_style", "")
+
 
 def skipped(reason):
     return [dict(item="Gemini poster review", status="skipped",
@@ -65,13 +75,13 @@ def gemini_batch(posts):
     try:
         for post in posts:
             data = encode_image(post)
-            parts.extend([{"text": f"Day {post['day']}"},
+            parts.extend([{"text": label(post)},
                           {"inline_data": {"mime_type": "image/jpeg",
                            "data": data}}])
         response = vision_post("Gemini vision", URL, headers={"x-goog-api-key": key},
                                  json={"contents": [{"parts": parts}],
                                        "generationConfig": {"responseMimeType": "application/json"}},
-                                 timeout=(5, 45), allow_redirects=False)
+                                 timeout=(5, 90), allow_redirects=False)
         if response.status_code == 429:
             return skipped("Gemini quota or rate limit reached. Retry later.")
         if response.status_code != 200:
@@ -87,8 +97,10 @@ def gemini_batch(posts):
                     or not isinstance(note, str) or not note.strip() or day in results):
                 return skipped("Invalid Gemini review.")
             results[day] = dict(day=day, item=f"Day {day} Gemini poster review",
-                                status=verdict, note=note.strip()[:400])
+                                status=verdict, note=note.strip()[:400], **score(row))
         return [results[p["day"]] for p in posts]
+    except requests.Timeout:
+        return skipped("Gemini timed out. Retry validation later.")
     except (requests.RequestException, OSError, ValueError, KeyError, IndexError, TypeError):
         return skipped("Gemini unavailable or response unreadable.")
 
@@ -112,13 +124,13 @@ def groq_batch(posts):
         prompt = PROMPT.replace("array of objects", "object containing a reviews array of objects")
         parts = [dict(type="text", text=prompt)]
         for post in posts:
-            parts.append(dict(type="text", text=f"Day {post['day']}"))
+            parts.append(dict(type="text", text=label(post)))
             parts.append(dict(type="image_url", image_url=dict(
                 url="data:image/jpeg;base64," + encode_image(post))))
         response = vision_post("Groq vision", "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": "Bearer " + key},
             json=dict(model="qwen/qwen3.8-27b", messages=[dict(role="user", content=parts)],
-                      temperature=0, max_completion_tokens=650, reasoning_effort="none",
+                      temperature=0, max_completion_tokens=1100, reasoning_effort="none",
                       response_format={"type": "json_object"}),
             timeout=(5, 50), allow_redirects=False)
         if response.status_code == 429:
@@ -135,7 +147,7 @@ def groq_batch(posts):
                     or not isinstance(note, str) or not note.strip()):
                 return unavailable("Invalid review.")
             checks[day] = dict(day=day, item=f"Day {day} Groq poster review",
-                               status=status, note=note.strip()[:400])
+                               status=status, note=note.strip()[:400], **score(row))
         return [checks[p["day"]] for p in posts]
     except (requests.RequestException, OSError, ValueError, KeyError, IndexError, TypeError):
         return unavailable("Groq unavailable or invalid response.")

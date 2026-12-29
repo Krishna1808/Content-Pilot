@@ -297,6 +297,8 @@ def run_phase1(brief: CampaignBrief):
     # Update state with extracted input and clear previous agent execution outputs
     state["media"] = brief.brand.media.model_dump() if brief.brand and brief.brand.media else {}
     state["brand_logo"] = brief.brand.logo if brief.brand else ""
+    from agents.planner_agent import brand_memory
+    state["memory"] = brand_memory(biz_details)
     state["business_details"] = biz_details
     state["trend_research"] = None
     state["source_pack"] = None
@@ -458,8 +460,8 @@ def export_campaign(campaign_id: str, revision: int):
         for key in ("business_details", "strategy", "content_plan", "posts", "reels",
                     "source_pack", "business_analysis", "review_report", "execution_logs"):
             value = state.get(key)
-            if key == "posts":
-                value = [{k: v for k, v in post.items() if k != "history"} for post in value]
+            if key in ("posts", "reels"):
+                value = [{k: v for k, v in post.items() if k not in ("history", "scene_files")} for post in value]
             archive.writestr(f"{key}.json", json.dumps(value, indent=2, ensure_ascii=False))
 
     zip_buffer.seek(0)
@@ -594,8 +596,16 @@ def edit_post(day: int, change: StudioEdit):
     if (state.get("resume_stage") or not post or change.campaign_id != state.get("campaign_id")
             or change.version != post["image_file_path"] or not state.get("review_report")):
         raise HTTPException(409, "Campaign changed or still rendering. Refresh before editing.")
-    if change.action not in ("preview", "save", "regenerate", "approve", "unapprove", "restore"):
+    if change.action not in ("preview", "save", "regenerate", "approve", "unapprove", "reject", "lock", "unlock", "restore"):
         raise HTTPException(422, "Unknown action.")
+    if change.action in ("lock", "unlock"):
+        if change.action == "lock" and not post.get("approved"):
+            raise HTTPException(409, "Approve the poster before locking.")
+        post["locked"] = change.action == "lock"
+        save_state_to_db(SESSION_ID, state)
+        return {"state": state}
+    if post.get("locked") and change.action != "preview":
+        raise HTTPException(409, "Unlock the poster before editing.")
     history = post.get("history", [])
     if change.action in ("save", "regenerate", "restore"):
         snapshot = {k: v for k, v in post.items() if k not in
@@ -613,11 +623,12 @@ def edit_post(day: int, change: StudioEdit):
         post.clear()
         post.update(restored)
         post.pop("archived_at", None)
-    elif change.action in ("approve", "unapprove"):
+    elif change.action in ("approve", "unapprove", "reject"):
         approving = change.action == "approve"
         issue = post.get("review_issue", "")
         if approving and issue and not change.manual_review:
             raise HTTPException(409, "Confirm manual review of the poster first.")
+        post["feedback"] = "rejected" if change.action == "reject" else "pending"
         post["approved"] = approving
         post["accepted_issue"] = issue if approving else ""
     else:
@@ -651,8 +662,81 @@ def edit_post(day: int, change: StudioEdit):
             return Response(preview.getvalue(), media_type="image/png")
         post.update(updated, caption=change.caption.strip(), accepted_issue="")
     if change.action in ("save", "regenerate", "restore"):
-        post.update(history=[*history, snapshot], approved=False, accepted_issue="")
+        post.update(history=[*history, snapshot], feedback="pending", approved=False, accepted_issue="")
         tracked(state, run_review_packaging_agent, state, repair=False,
                 visual_days=set() if caption_only else {day})
+    save_state_to_db(SESSION_ID, state)
+    return {"state": state}
+
+
+class ScheduleEdit(CampaignVersion):
+    scheduled: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+
+
+@app.post("/api/campaign/calendar/{day}")
+@idle_only
+def reschedule(day: int, change: ScheduleEdit):
+    state = _get_current_state(change.campaign_id, change.revision)
+    days = (state.get("content_plan") or {}).get("days", [])
+    item = next((d for d in days if d["day"] == day), None)
+    if not item or state.get("resume_stage"):
+        raise HTTPException(409, "Finish generation before scheduling.")
+    try:
+        datetime.strptime(change.scheduled, "%Y-%m-%dT%H:%M")
+    except ValueError:
+        raise HTTPException(422, "Select a valid date and time.")
+    if any(d is not item and d.get("scheduled") == change.scheduled for d in days):
+        raise HTTPException(409, "Another post occupies that slot. Pick another time.")
+    item.update(scheduled=change.scheduled, posting_time=change.scheduled[11:],
+                timing_reason="Scheduled manually.")
+    save_state_to_db(SESSION_ID, state)
+    return {"state": state}
+
+
+class ReelEdit(CampaignVersion):
+    voice: str = Field(min_length=1, max_length=1600)
+    opening: str = Field(min_length=1, max_length=70)
+    closing: str = Field(min_length=1, max_length=70)
+    scene: Optional[int] = Field(default=None, ge=1)
+    prompt: str = Field(default="", max_length=500)
+
+
+@app.post("/api/campaign/reels/{day}/edit")
+@idle_only
+def edit_reel(day: int, change: ReelEdit):
+    from copy import deepcopy
+    from agents.video_agent import run_video_agent, sanitize_voiceover
+    from agents.review_packaging_agent import run_review_packaging_agent
+
+    state = _get_current_state(change.campaign_id, change.revision)
+    reel = next((r for r in state.get("reels") or [] if r["day"] == day), None)
+    if not reel or not state.get("review_report") or state.get("resume_stage"):
+        raise HTTPException(409, "Finish generating the campaign before editing.")
+    files = reel.get("scene_files", [])
+    if not files or len(files) != len(reel["scene_plan"]) or not all(os.path.isfile(p) for p in files):
+        raise HTTPException(409, "This reel has no saved source frames.")
+    if not all((change.opening.strip(), change.closing.strip(), sanitize_voiceover(change.voice))):
+        raise HTTPException(422, "Fill in the title, invitation and narration.")
+    if change.scene and (change.scene > len(files) or not change.prompt.strip()):
+        raise HTTPException(422, "Select a scene and describe the new image.")
+
+    work = deepcopy(state)
+    work["config"]["paths"]["reels"] = os.path.join(state["config"]["paths"]["reels"], uuid4().hex)
+    work["content_plan"]["days"] = [d for d in work["content_plan"]["days"] if d["day"] == day]
+    creative = next(r for r in work["creative_assets"]["reels"] if r["day"] == day)
+    creative.update(voiceover_text=change.voice.strip(), script=change.voice.strip())
+    scenes = creative["scene_plan"]
+    scenes[0]["subtitle"], scenes[-1]["subtitle"] = change.opening.strip(), change.closing.strip()
+    if change.scene:
+        scenes[change.scene-1].update(image_prompt=change.prompt.strip(), description=change.prompt.strip())
+    tracked(state, run_video_agent, work, files, change.scene)
+    if not work.get("reels") or work["execution_logs"][-1]["status"] != "success":
+        raise HTTPException(422, "Reel render failed. The current version was kept.")
+    history = reel.get("history", [])
+    history.append(dict(video_file_path=reel["video_file_path"], voiceover_text=reel["voiceover_text"]))
+    reel.update(work["reels"][0], history=history)
+    state["creative_assets"] = work["creative_assets"]
+    state["spend_log"] = work["spend_log"]
+    tracked(state, run_review_packaging_agent, state, repair=False, visual_days=set())
     save_state_to_db(SESSION_ID, state)
     return {"state": state}

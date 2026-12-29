@@ -56,7 +56,7 @@ def apply_zoom(clip, motion=0, zoom_ratio=0.06):
     return clip.transform(effect)
 
 
-def run_video_agent(state: AgentState) -> AgentState:
+def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentState:
     logger.info("Starting Video Agent...")
     content_plan = state["content_plan"]
     strategy = state["strategy"]
@@ -179,11 +179,14 @@ def run_video_agent(state: AgentState) -> AgentState:
             adjusted_dur = scene["duration_sec"] + (overlap if scene_num < len(scene_plan) else 0)
 
             scene_img_path = os.path.join(outputs_dir, f"day_{day_num}_scene_{scene_num}.png")
+            if reuse and scene_num != replace_scene:
+                scene_img_path = reuse[scene_num - 1]
             temp_image_paths.append(scene_img_path)
             
             boosted_scene_prompt = f"{visual}. {raw_prompt}. No text, signage or logos."
             # Render visual background using optimized prompt
-            success = img_generator.generate(boosted_scene_prompt, (1080, 1920), scene_img_path)
+            success = bool(reuse and scene_num != replace_scene) or img_generator.generate(
+                boosted_scene_prompt, (1080, 1920), scene_img_path)
             
             if not success:
                 logger.warning(f"Failed to generate background for Day {day_num} Scene {scene_num}. Resorting to local PIL backdrop.")
@@ -245,6 +248,7 @@ def run_video_agent(state: AgentState) -> AgentState:
                     fps=24,
                     codec="libx264",
                     audio_codec="aac",
+                    temp_audiofile=os.path.join(outputs_dir, f"day_{day_num}_mix.m4a"),
                     preset="veryfast",
                     ffmpeg_params=["-movflags", "faststart", "-pix_fmt", "yuv420p"],
                     logger=None
@@ -262,14 +266,6 @@ def run_video_agent(state: AgentState) -> AgentState:
                     if resource:
                         resource.close()
 
-        # Clean up temporary scene background images to keep directory clean
-        for temp_img in temp_image_paths:
-            if os.path.exists(temp_img):
-                try:
-                    os.remove(temp_img)
-                except Exception:
-                    pass
-                    
         if scene_clips_failed or not scene_clips or not os.path.isfile(video_path):
             issues.append(f"Day {day_num}: video missing")
             continue
@@ -279,6 +275,7 @@ def run_video_agent(state: AgentState) -> AgentState:
             "visual_direction": visual,
             "scene_plan": scene_plan,
             "voiceover_text": voiceover_text,
+            "scene_files": temp_image_paths,
             "thumbnail_file_path": cover_path,
             "video_file_path": video_path
         })
@@ -289,7 +286,7 @@ def run_video_agent(state: AgentState) -> AgentState:
     state["reels"] = reels_results
     state["execution_logs"].append({
         "agent": "VideoAgent",
-        "status": "failed" if issues or len(reels_results) != 2 else "success",
+        "status": "failed" if issues or len(reels_results) != (1 if reuse else 2) else "success",
         "message": "; ".join(issues) or f"Generated {len(reels_results)} reels successfully."
     })
     return state

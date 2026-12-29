@@ -1,3 +1,4 @@
+import { Comparison } from "./Insights";
 import { useEffect, useState } from "react";
 import { ArrowRight, Plus, FolderOpen } from "lucide-react";
 import { campaignHistory } from "../services/api";
@@ -82,6 +83,7 @@ export function CampaignHistory({
               New campaign
             </button>
           </div>
+          {filtered && <Comparison rows={filtered} />}
           {busy && <p>Campaign switching resumes when generation finishes.</p>}
           {error ? (
             <p role="alert">{error}</p>
