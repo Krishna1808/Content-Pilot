@@ -54,6 +54,18 @@ class CampaignSafetyTests(unittest.TestCase):
                          review_report=dict(ready_for_export=True, checks=self.checks))
             db.save_state_to_db(main.SESSION_ID, state)
 
+    def test_cover_export_requires_reviewed_bytes(self):
+        state = db.load_state_from_db("campaign:alpha")
+        cover = self.root / "alpha" / "cover.png"
+        Image.new("RGB", (1080, 1920)).save(cover)
+        state["reels"][0].update(thumbnail_file_path=str(cover), cover_sha256=media_digest(cover))
+        db.save_state_to_db(main.SESSION_ID, state)
+        url = "/api/campaign/export?campaign_id=alpha&revision=2"
+        with zipfile.ZipFile(io.BytesIO(self.a.get(url).content)) as package:
+            self.assertEqual(package.read("alpha/cover.png"), cover.read_bytes())
+        cover.write_bytes(b"changed")
+        self.assertEqual(self.a.get(url).status_code, 409)
+
     def test_two_tabs_and_export(self):
         a = self.a.post("/api/campaigns/alpha/open").json()["state"]
         self.b.post("/api/campaigns/beta/open")

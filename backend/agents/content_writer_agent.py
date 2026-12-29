@@ -16,6 +16,11 @@ def run_content_writer_agent(state: AgentState) -> AgentState:
 
     try:
         system_prompt = load_template("content_writer", "system")
+        seconds = state.get("media", {}).get("duration", 15)
+        if seconds > 15:
+            system_prompt = (system_prompt.replace("15-second", f"{seconds}-second")
+                             .replace("28 to 34", f"{seconds*2-6} to {seconds*2}")
+                             .replace("2.5, 4, 5 and 3.5", f"3, {seconds//2-4}, {seconds//2-4} and 5"))
         user_prompt = load_template(
             "content_writer",
             "user",

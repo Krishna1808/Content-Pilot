@@ -29,7 +29,7 @@ export const getCampaignState = async (): Promise<CampaignStateResponse> => {
 
 export const runPhase1 = async (
   prompt: string,
-  brand?: Record<string, string>,
+  brand?: Record<string, unknown>,
   name?: string,
 ): Promise<{ status: string; campaign_id: string }> => {
   const res = await fetch(`${API_BASE_URL}/api/campaign/run-phase1`, {

@@ -2,6 +2,7 @@
 import { CampaignHistory } from "../components/CampaignHistory";
 import { BrandKit, storageKey, type Profiles } from "../components/BrandKit";
 
+import { campaignMedia } from "../components/MediaSettings";
 import React, { useState, useEffect, useRef } from "react";
 import { Workspace, emptyState } from "../components/Workspace";
 import {
@@ -150,6 +151,7 @@ export default function WorkspacePage() {
           color: brand.color,
           accent: brand.accent,
           logo: brand.logo || "",
+          media: campaignMedia(brand.media),
           typography: brand.typography || "Editorial",
         },
         name,

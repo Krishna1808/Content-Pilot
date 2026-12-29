@@ -66,7 +66,7 @@ def label(draw, text, box, size, color, serif=False, lines=1):
     raise ValueError("Poster text does not fit")
 
 
-def render(source, destination, brief, brand, logo=None):
+def render(source, destination, brief, brand, logo=None, media=None):
     def palette(key, default):
         value = brief.get(key, brand.get(key, ""))
         return value if re.fullmatch("#[a-fA-F0-9]{6}", value) else default
@@ -109,7 +109,14 @@ def render(source, destination, brief, brand, logo=None):
     if cover:
         draw.rounded_rectangle((48, 48, 1032, 166), 18, fill=primary)
     center = 107 if cover else 75
-    if logo:
+    if logo and media:
+        from agents.branding import Media, watermark
+        options = Media(**media)
+        if options.posters:
+            tile, position = watermark(logo, options, 455 if style == "banner" else 190,
+                                       1070 if style == "banner" else 780)
+            canvas.paste(tile, position, tile)
+    elif logo:
         data = base64.b64decode(logo.partition(",")[2], validate=True)
         with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as mark:
             if mark.width * mark.height > 16000000:

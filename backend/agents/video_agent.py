@@ -2,7 +2,9 @@ import os
 import logging
 import numpy as np
 from PIL import Image
-from agents.reel_plan import direction, storyboard, title_card
+from agents.reel_plan import direction, storyboard
+from agents.branding import Media, MUSIC
+from agents.reel_effects import make_cover, overlays, sentence_times, soundtrack
 from moviepy import ImageClip, AudioFileClip, CompositeVideoClip, CompositeAudioClip
 from moviepy.video.fx import CrossFadeIn
 from agents.state_model import AgentState
@@ -32,13 +34,13 @@ def sanitize_voiceover(text: str) -> str:
     text = re.sub(r'\s+', ' ', text).strip()
     return text
 
-def apply_zoom(clip, zoom_ratio=0.06):
+def apply_zoom(clip, motion=0, zoom_ratio=0.06):
     """Applies a smooth Ken Burns zoom-in effect over the clip duration."""
     def effect(get_frame, t):
         frame = get_frame(t)
         h, w, c = frame.shape
-        # Scale factor increases over time
-        scale = 1.0 + (zoom_ratio * (t / clip.duration))
+        progress = t / clip.duration
+        scale = 1 + zoom_ratio * (progress, 1-progress, 1, 1)[motion]
         new_w, new_h = int(w * scale), int(h * scale)
         
         # Resize frame using PIL
@@ -46,7 +48,7 @@ def apply_zoom(clip, zoom_ratio=0.06):
         img_resized = img.resize((new_w, new_h), Image.Resampling.BILINEAR)
         
         # Center crop back to original dimensions
-        x_offset = (new_w - w) // 2
+        x_offset = round((new_w - w) * (.5, .5, progress, 1-progress)[motion])
         y_offset = (new_h - h) // 2
         img_cropped = img_resized.crop((x_offset, y_offset, x_offset + w, y_offset + h))
         return np.array(img_cropped)
@@ -72,7 +74,8 @@ def run_video_agent(state: AgentState) -> AgentState:
     os.makedirs(outputs_dir, exist_ok=True)
     
     img_generator = ImageClient(config)
-    bg_music_path = config.get("settings", {}).get("bg_music_path", "assets/audio/monsoon_lofi.mp3")
+    options = Media(**state.get("media", {}))
+    logo = state.get("brand_logo")
     creative_reels = {
         r.get("day"): r
         for r in state.get("creative_assets", {}).get("reels", [])
@@ -93,7 +96,8 @@ def run_video_agent(state: AgentState) -> AgentState:
             
         # Fallback values if API fails or returned empty
         audio_duration = 0
-        cues = []
+        words = []
+        bg_music_clip = video_clip = None
         visual = direction(reel_creative, biz, brand_voice)
         if not scene_plan or not reel_creative.get("voiceover_text"):
             issues.append(f"Day {day_num}: using a draft storyboard")
@@ -132,14 +136,15 @@ def run_video_agent(state: AgentState) -> AgentState:
             voice = "en-IN-NeerjaNeural"
             
             async def generate_voice():
-                communicate = edge_tts.Communicate(voiceover_text, voice, boundary="SentenceBoundary")
-                cues.clear()
+                communicate = edge_tts.Communicate(voiceover_text, voice, rate=f"{options.rate:+d}%", boundary="WordBoundary")
+                words.clear()
                 with open(audio_path, "wb") as output:
                     async for event in communicate.stream():
                         if event["type"] == "audio":
                             output.write(event["data"])
-                        elif event["type"] == "SentenceBoundary":
-                            cues.append(event["offset"] / 10_000_000)
+                        elif event["type"] == "WordBoundary":
+                            start = event["offset"] / 10_000_000
+                            words.append((start, event["text"], start + event["duration"]/10_000_000))
                 
             try:
                 # Synchronously run async TTS communicate call
@@ -163,7 +168,9 @@ def run_video_agent(state: AgentState) -> AgentState:
         scene_clips = []
         temp_image_paths = []
         
-        scene_plan = storyboard(scene_plan, day_data, audio_duration, cues)
+        scene_plan = storyboard(scene_plan, day_data, max(options.duration, audio_duration),
+                                sentence_times(voiceover_text, words))
+        cover_path = os.path.join(outputs_dir, f"day_{day_num}_cover.png")
         overlap = 0.5
         for scene in scene_plan:
             scene_num = scene["scene"]
@@ -190,7 +197,7 @@ def run_video_agent(state: AgentState) -> AgentState:
                 clip = ImageClip(scene_img_path).with_duration(adjusted_dur)
                 
                 # Apply slow Ken Burns zoom
-                clip = apply_zoom(clip, zoom_ratio=0.06)
+                clip = apply_zoom(clip, (scene_num-1) % 4)
                 
 
                 
@@ -200,6 +207,7 @@ def run_video_agent(state: AgentState) -> AgentState:
                 logger.error(f"Error compiling scene clip {scene_num}: {clip_err}")
                 
         # 4. Compile Reel using MoviePy Composite
+        scene_clips_failed = False
         if scene_clips:
             try:
                 logger.info(f"Compiling multi-scene timeline video to {video_path}...")
@@ -210,34 +218,23 @@ def run_video_agent(state: AgentState) -> AgentState:
                     raise ValueError("Incomplete scene timeline")
                 for idx, (clip, scene) in enumerate(zip(scene_clips, scene_plan)):
                     if idx:
-                        clip = clip.with_effects([CrossFadeIn(overlap)])
+                        if options.transition == "Slide":
+                            clip = clip.with_position(lambda t: (int(1080*max(0, 1-t/overlap)**2), 0))
+                        else:
+                            clip = clip.with_effects([CrossFadeIn(overlap)])
                     timeline_clips.append(clip.with_start(scene["start_sec"]))
 
-                for scene in scene_plan:
-                    if scene["role"] not in ("Hook", "Action"):
-                        continue
-                    strip = ImageClip(np.array(title_card(biz, scene["subtitle"])))
-                    timeline_clips.append(strip.with_start(scene["start_sec"])
-                                          .with_duration(scene["duration_sec"])
-                                          .with_position((72, 1220)))
-                video_clip = CompositeVideoClip(timeline_clips, size=(1080, 1920))
-                video_duration = video_clip.duration
-                
-                # 5. Mix Audio Tracks (Voiceover + Optional Background Music)
+                video_duration = scene_plan[-1]["start_sec"] + scene_plan[-1]["duration_sec"]
+                timeline_clips.extend(overlays(scene_plan, biz, words, options, logo, video_duration))
+                video_clip = CompositeVideoClip(timeline_clips, size=(1080, 1920), bg_color=(0,0,0))
+                pick = 0 if options.cover == "Opening" else -1
+                make_cover(scene_clips[pick].get_frame(0), scene_plan[pick], biz, options, logo, cover_path)
                 audio_tracks = []
                 if audio_clip:
-                    audio_tracks.append(audio_clip)
-                    
-                if os.path.exists(bg_music_path):
-                    try:
-                        logger.info(f"Blending background music file: {bg_music_path}")
-                        bg_music_clip = AudioFileClip(bg_music_path)
-                        # Crop background track to match video and scale volume down
-                        bg_music_clip = bg_music_clip.with_duration(video_duration).with_volume_scaled(0.12)
-                        audio_tracks.append(bg_music_clip)
-                    except Exception as bg_audio_err:
-                        logger.warning(f"Could not load background music track: {bg_audio_err}")
-                        
+                    audio_tracks.append(audio_clip.with_volume_scaled(options.voice/100))
+                if options.track and options.volume:
+                    bg_music_clip = AudioFileClip(str(MUSIC / options.track))
+                    audio_tracks.append(soundtrack(bg_music_clip, video_duration, audio_duration, options.volume))
                 if audio_tracks:
                     mixed_audio = CompositeAudioClip(audio_tracks)
                     video_clip = video_clip.with_audio(mixed_audio)
@@ -248,28 +245,23 @@ def run_video_agent(state: AgentState) -> AgentState:
                     fps=24,
                     codec="libx264",
                     audio_codec="aac",
-                    preset="medium",
+                    preset="veryfast",
                     ffmpeg_params=["-movflags", "faststart", "-pix_fmt", "yuv420p"],
                     logger=None
                 )
                 
-                # Close all handles to release resources
-                video_clip.close()
-                for c in scene_clips:
-                    c.close()
-                if audio_clip:
-                    audio_clip.close()
-                if 'bg_music_clip' in locals():
-                    bg_music_clip.close()
-                    
                 logger.info(f"Reel video compiled successfully: {video_path}")
                 
             except Exception as video_err:
                 logger.error(f"MoviePy multi-scene compilation failed: {video_err}")
                 issues.append(f"Day {day_num}: rendering failed")
                 state["errors"].append(f"VideoAgent MoviePy failure: {str(video_err)}")
-                continue
-                
+                scene_clips_failed = True
+            finally:
+                for resource in [video_clip, *scene_clips, audio_clip, bg_music_clip]:
+                    if resource:
+                        resource.close()
+
         # Clean up temporary scene background images to keep directory clean
         for temp_img in temp_image_paths:
             if os.path.exists(temp_img):
@@ -278,7 +270,7 @@ def run_video_agent(state: AgentState) -> AgentState:
                 except Exception:
                     pass
                     
-        if not scene_clips or not os.path.isfile(video_path):
+        if scene_clips_failed or not scene_clips or not os.path.isfile(video_path):
             issues.append(f"Day {day_num}: video missing")
             continue
         reels_results.append({
@@ -287,6 +279,7 @@ def run_video_agent(state: AgentState) -> AgentState:
             "visual_direction": visual,
             "scene_plan": scene_plan,
             "voiceover_text": voiceover_text,
+            "thumbnail_file_path": cover_path,
             "video_file_path": video_path
         })
         

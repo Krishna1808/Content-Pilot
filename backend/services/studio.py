@@ -27,7 +27,7 @@ def candidate(state, post, brief, regenerate=False, issue=None, preview=None):
             raise ValueError("Image generation unavailable. Your existing poster is unchanged.")
     dest = root / f"day_{day}_{token}.png"
     render(source, preview if preview is not None else dest, brief,
-           state["business_details"], state.get("brand_logo"))
+           state["business_details"], state.get("brand_logo"), state.get("media"))
     return dict(post, creative_brief=brief, source_path=str(source),
                 image_file_path=str(dest), approved=False, optimized_image_prompt=prompt)
 
