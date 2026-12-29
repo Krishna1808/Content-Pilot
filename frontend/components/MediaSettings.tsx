@@ -7,6 +7,7 @@ const defaults = {
   posters: true, reels: true, covers: true, corner: "Top right", size: 14, opacity: 85,
   duration: 15, captions: "Highlight", transition: "Crossfade", cover: "Opening",
   voice: 100, rate: 0, volume: 20, mood: "Off",
+  products: [] as {id:string; name:string}[],
   tracks: {} as Record<string, { id: string; name: string }>,
 };
 export type Settings = typeof defaults;
@@ -20,6 +21,8 @@ export function MediaSettings({brand, update, busy, setBusy}: {busy: boolean; se
   const s = { ...defaults, ...brand.media };
   const [format, preview] = useState<"posters" | "reels" | "covers">("reels");
 
+  const [product, setProduct] = useState("");
+  const [photoError, photoWarning] = useState("");
   const [error, warn] = useState("");
   const track = s.tracks[s.mood];
   const change = (fields: Partial<Settings>) => update({...s, ...fields});
@@ -35,6 +38,22 @@ export function MediaSettings({brand, update, busy, setBusy}: {busy: boolean; se
       <input type="range" min={min} max={max} value={s[key]} onChange={e => change({[key]:Number(e.target.value)})} />
     </label>
   );
+  const name = product.trim();
+  const duplicate = s.products.some(p=>p.name.toLowerCase()===name.toLowerCase());
+  async function uploadPhoto(file:File) {
+    photoWarning("");
+    if (file.size > 10485760) return photoWarning("Choose an image up to 10 MB.");
+    setBusy(true);
+    try {
+      const response = await fetch(API_BASE_URL+"/api/products", {method:"POST", body:file});
+      const result = await response.json();
+      if (!response.ok) throw Error(result.detail || "Could not save this photo.");
+      change({products:[...s.products, {name,id:result.id}]});
+      setProduct("");
+    } catch(e) {
+      photoWarning((e as Error).message);
+    } finally { setBusy(false); }
+  }
   async function upload(file: File) {
     warn("");
     if (file.size > 10485760) return warn("Choose a file under 10 MB.");
@@ -50,6 +69,27 @@ export function MediaSettings({brand, update, busy, setBusy}: {busy: boolean; se
   }
 
   return <section className="media-settings">
+    <fieldset disabled={busy} className="product-library">
+      <h2>Product photos · {s.products.length}/12</h2>
+      <p>Use the same product name in the brief. Matching shots use your photo, cropped for the layout. Finished posters go to your configured AI reviewers.</p>
+      <div className="photo-list">
+        {s.products.map(p=><div key={p.id}>
+          <Image width={92} height={92} unoptimized src={API_BASE_URL+"/api/products/"+p.id} alt={p.name}/>
+          <strong>{p.name}</strong>
+          <button type="button" aria-label={"Remove "+p.name} onClick={()=>change({products:s.products.filter(item=>item.id!==p.id)})}>Remove</button>
+        </div>)}
+      </div>
+      {s.products.length < 12 && <div className="media-options">
+        <label>Product name<input type="text" placeholder="e.g. Strawberry tart" value={product} maxLength={60}
+          onKeyDown={e=>{if(e.key==="Enter") e.preventDefault();}}
+          onChange={e=>setProduct(e.target.value)}/></label>
+        <label>Choose photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={duplicate || name.length<2}
+          onChange={e=>{const file=e.target.files?.[0]; if(file) void uploadPhoto(file); e.target.value="";}}/></label>
+      </div>}
+      {duplicate && <p role="alert">Remove the previous photo first or choose another name.</p>}
+      {photoError && <p role="alert">{photoError}</p>}
+      <small>JPEG, PNG or WebP · 300 px minimum per side · up to 16 MP and 10 MB. Removing a photo here keeps the file for older campaigns. Save the brand to apply changes.</small>
+    </fieldset>
     <div>
       <h2>Brand preview</h2>
       <div className="flex flex-wrap gap-1 my-3">

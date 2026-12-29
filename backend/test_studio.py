@@ -43,7 +43,7 @@ class StudioTests(unittest.TestCase):
                 with Image.open(io.BytesIO(result.content)) as image:
                     self.assertEqual(image.size, (1080, 1350))
                 images.add(result.content)
-            self.assertEqual(len(images), 6)
+            self.assertEqual(len(images), len(LAYOUTS))
             save.assert_not_called()
             self.assertEqual(send(action="approve").status_code, 200)
             self.assertTrue(self.post["approved"])

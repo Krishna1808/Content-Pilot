@@ -19,6 +19,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
     headline: brief?.headline ?? brand.name,
     cta: brief?.cta ?? "Learn more",
     caption: post.caption,
+    product: "",
   };
   const [form, setForm] = useState(initial);
   const [discard, setDiscard] = useState(false);
@@ -100,6 +101,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
   const button="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-bold border border-current/20 disabled:opacity-50";
   const primary=button+" bg-[var(--ink)] text-[var(--canvas)]";
   return <>
+    {!!post.product_names?.length && <p className="text-xs font-semibold">Brand photos · {post.product_names.join(" + ")}</p>}
     <Score review={review} post={post}/>
     {!review && post.review_issue && <p className="text-xs">{post.review_issue}</p>}
     {review && <p className="text-xs leading-relaxed"><strong>{review.item.includes("Groq") ? "Groq" : "Gemini"} · {review.status}</strong> {review.note}</p>}
@@ -150,8 +152,14 @@ export function CreativeStudio({state, post, onChange}: Props) {
             <button className={button} disabled={!!busy} onClick={()=>setSelected(null)}>Back to current</button>
           </div>
         </div> : <fieldset disabled={!!busy} className="p-6 grid gap-4 text-xs font-semibold">
+          {!!state.media?.products?.length && <label className="grid gap-1">Photo source
+            <select value={form.product} onChange={e=>setForm({...form,product:e.target.value})}>
+              <option value="">Keep current image</option>
+              {state.media.products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>}
           <div className="grid grid-cols-3 gap-2">
-            {["cover","split","arch","frame","banner","circle"].map(layout=>
+            {["cover","split","arch","frame","banner","circle","journal","postcard"].map(layout=>
               <button key={layout} aria-pressed={form.layout===layout} className={(form.layout===layout?primary:button)+" capitalize"} onClick={()=>setForm({...form,layout})}>{layout}</button>)}
           </div>
           {(["headline","cta","caption"] as const).map(k=><label key={k} className="grid gap-1">
@@ -166,7 +174,7 @@ export function CreativeStudio({state, post, onChange}: Props) {
           <div className="flex flex-wrap gap-2">
             {dirty && <button className={button} onClick={()=>{setForm(initial);setPreview("");setError("");}}>Reset edits</button>}
             <button className={primary} disabled={!dirty} onClick={()=>act("save")}>Save edits</button>
-            <button className={button} onClick={()=>act("regenerate")}>Regenerate photo & save</button>
+            <button className={button} disabled={!!form.product} onClick={()=>act("regenerate")}>Regenerate photo & save</button>
           </div>
         </fieldset>}
       </div>

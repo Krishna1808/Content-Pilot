@@ -236,6 +236,7 @@ class WorkflowManager:
     def run_from(self, start):
         """Persist the next unfinished stage before any external calls."""
         from services.usage import tracked
+        from services import progress
         phases = [
             [("TrendResearchAgent", run_trend_research_agent),
              ("BusinessAnalysisAgent", run_business_analysis_agent),
@@ -263,6 +264,7 @@ class WorkflowManager:
                 following = names[index+1] if index+1 < len(names) else end
                 self.state.update(current_agent=name, next_agent=following, resume_stage=name)
                 self.save()
+                progress.begin(self.state, index, len(phase))
                 try:
                     before = len(self.state["execution_logs"])
                     # Never reuse the cached response that caused a failed stage.
@@ -282,6 +284,8 @@ class WorkflowManager:
                                       stage_failure=f"{name} interrupted ({type(exc).__name__}). Retry this stage.")
                     self.save()
                     return self.state
+                finally:
+                    progress.finish(self.state)
                 logs = self.state["execution_logs"][before:]
                 if name not in ("ReviewPackagingAgent", "Revalidate") and any(
                         log["status"] == "failed" for log in logs):

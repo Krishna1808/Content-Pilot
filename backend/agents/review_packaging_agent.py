@@ -1,3 +1,4 @@
+from services.progress import detail
 import os
 from services.studio import inspect_posts
 from services.readiness import media_digest, refresh_readiness
@@ -147,6 +148,7 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
         else:
             checks.append({"item": f"Day {day} Hashtag Count", "status": "flag", "note": f"Hashtag count is {tag_count} (specification suggests 5-8)."})
 
+    detail(state, "Reviewing poster design and readability")
     checks.extend(visual_checks(state, valid_images, repair, visual_days))
 
     # Verify reel video files
@@ -170,6 +172,7 @@ def run_review_packaging_agent(state: AgentState, repair=True, visual_days=None)
             checks.append(dict(item=f"Day {day} Reel Video File", status="flag", note=str(exc)))
 
     # 2. Run LLM Compliance Checks (Unsupported Claims Guard)
+    detail(state, "Checking copy and verifying the campaign package")
     system_prompt = load_template("review", "system")
     
     # Prepare details for the LLM review

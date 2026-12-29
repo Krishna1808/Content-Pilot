@@ -5,7 +5,7 @@ import re
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 
-LAYOUTS = ("cover", "split", "arch", "frame", "banner", "circle")
+LAYOUTS = ("cover", "split", "arch", "frame", "banner", "circle", "journal", "postcard")
 
 
 def direct(day, post, brand):
@@ -79,6 +79,34 @@ def render(source, destination, brief, brand, logo=None, media=None):
         primary, accent = accent, primary
     with Image.open(source) as photo:
         canvas = Image.new("RGB", (1080, 1350), primary)
+        if style in ("journal","postcard"):
+            draw = ImageDraw.Draw(canvas)
+            journal = style == "journal"
+            box = (540, 898) if journal else (974, 620)
+            origin = (52, 164) if journal else (53, 437)
+            canvas.paste(ImageOps.fit(photo, box), origin)
+            headline_box = (630, 204, 396, 765) if journal else (53, 134, 974, 264)
+            label(draw, brief["headline"], headline_box, 100, ink(primary),
+                  brief["typography"]=="Editorial", 7 if journal else 2)
+            draw.line((53, 1098, 1026, 1098), fill=accent, width=5)
+            label(draw, brief["cta"], (54, 1134, 968, 155), 53, ink(primary), lines=2)
+            x = 53
+            if logo and media:
+                from agents.branding import Media, watermark
+                options = Media(**media)
+                if options.posters:
+                    tile, (tx, ty) = watermark(logo,options,origin[1]+12,1045)
+                    if journal and options.corner.endswith("right"):
+                        tx = 575-tile.width
+                    canvas.paste(tile,(tx,ty),tile)
+            elif logo:
+                from agents.branding import Media, watermark
+                tile,_ = watermark(logo,Media(size=7,opacity=100))
+                canvas.paste(tile,(50,22),tile)
+                x = 160
+            label(draw, brand["name"], (x,32,1027-x,76),42,ink(primary))
+            canvas.save(destination,"PNG")
+            return
         if cover:
             canvas.paste(ImageOps.fit(photo, canvas.size))
         elif style in ("arch", "circle", "frame", "banner"):

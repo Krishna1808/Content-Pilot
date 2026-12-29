@@ -13,15 +13,13 @@ Return one strict JSON object with exactly these keys:
       "hashtags": ["string"],
       "cta": "string",
       "headline": "string",
-      "layout": "cover, split, arch, frame, banner or circle",
+      "layout": "cover, split, arch, frame, banner, circle, journal or postcard",
       "image_prompt": "string"
     }
   ],
   "reels": [
     {
       "day": number,
-      "script": "string",
-      "voiceover_text": "string",
       "visual_direction": "string",
       "scene_plan": [
         {
@@ -29,6 +27,7 @@ Return one strict JSON object with exactly these keys:
           "description": "string",
           "duration_sec": number,
           "subtitle": "string",
+          "spoken": "one complete sentence narrated during THIS shot",
           "image_prompt": "string"
         }
       ]
@@ -41,14 +40,15 @@ Rules:
 - Choose cover for atmospheric scenes (subject in upper middle, clear bottom third) or split for a centered product (wide crop). Use arch for architecture, frame for editorial scenes, banner for bold headlines and circle for centered close-ups. Pick five different layouts across the posts. Include the intended framing and lighting in image_prompt.
 - Generate exactly one post object for each content-plan entry where format is "post".
 - Generate exactly one reel object for each content-plan entry where format is "reel".
+- Use different poster layouts across the campaign. Use journal for a left-aligned photo beside a headline or postcard for a wide inset photo with an oversized headline above it.
 - Each reel is a 15-second story in four shots. Start with a curiosity hook, establish the setting, reveal a specific product detail, then close with a direct action tied to the campaign objective. Use distinct angles and opening lines across reels.
 - Set visual_direction to a short shared description of the hero product, palette, location and lighting. Keep those consistent across the four image prompts. Vary only framing and action.
-- Write four short spoken sentences in order, one per shot, about 28 to 34 words in total. Start with a short question and end with the invitation. Use 2.5, 4, 5 and 3.5 seconds as approximate durations. Each subtitle is a short, self-contained phrase of 2 to 6 words. The first and last subtitles are the exact on-screen hook and call to action. No emoji or stage directions.
+- Populate spoken on ALL four shots. Use the actual product name and a concrete sensory detail instead of generic praise. Write four short spoken sentences in order, one per shot, about 28 to 34 words in total. Start with a question of at most six words and end with the invitation. Match sentence lengths to the shot durations (two spoken words per second). Use 2.5, 4, 5 and 3.5 seconds as approximate durations. Each subtitle is a short, self-contained phrase of 2 to 6 words. The first and last subtitles are the exact on-screen hook and call to action. No emoji or stage directions.
 - Captions should be warm, brand-consistent, and between 100-150 characters.
 - Hashtags should contain 5-6 relevant tags.
 - Image prompts must be detailed, photorealistic FLUX-ready prompts.
 - THEMATIC ALIGNMENT: Ensure each image_prompt is directly related to the specific topic and products or services listed in the day's content plan.
 - NO GIBBERISH TEXT: Under no circumstances should the image prompts include text overlays, boards, signs, blackboards, cups with logos, or branding words. Describe a purely visual scene (e.g., product textures, natural light, clean backgrounds) without asking the model to write letters or words, as text rendering produces deformed, gibberish lettering.
-- PURE SPEECH VOICEOVERS: The `voiceover_text` must contain ONLY the exact words to be spoken. Do NOT include stage directions, narration tags, action descriptions, parenthetical cues, or sound effects (e.g. absolutely no `[Upbeat music playing]`, `*takes a sip*`, `Voiceover:`, or `(chuckles)`). Everything in the voiceover_text will be read directly by a text-to-speech engine.
+- PURE SPEECH VOICEOVERS: Each spoken line must contain ONLY the exact words to be spoken. Do NOT include stage directions, narration tags, action descriptions, parenthetical cues, or sound effects (e.g. absolutely no `[Upbeat music playing]`, `*takes a sip*`, `Voiceover:`, or `(chuckles)`). Everything in spoken will be read directly by a text-to-speech engine.
 - CONCISENESS: Keep descriptions, scripts, and captions highly focused and concise to prevent the total JSON response from getting truncated.
 - Return JSON only. No markdown.

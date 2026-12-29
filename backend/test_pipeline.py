@@ -57,7 +57,10 @@ class PipelineTests(unittest.TestCase):
             return dict(posts=[dict(day=i, caption="A relaxed morning with a good book and a fresh cup of coffee.",
                                     hashtags=["#coffee"]*5, image_prompt="cup") for i in (1,3,4,6,7)],
                         reels=[dict(day=i, voiceover_text="Coffee", script="Coffee",
-                                    scene_plan=[dict(scene=1, duration_sec=15, image_prompt="coffee")])
+                                    scene_plan=[dict(scene=j, duration_sec=4, image_prompt="coffee",spoken=line)
+                                                for j,line in enumerate(("Need a morning break?", "Take a seat by the window.",
+                                                                        "Enjoy the warmth of a fresh cup of coffee.",
+                                                                        "Bring a friend to visit us."),1)])
                                for i in (2,5)])
         if agent_name == "ReviewPackagingAgent":
             return dict(ready_for_export=True, unsupported_claims_flagged=[],

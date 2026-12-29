@@ -1,6 +1,8 @@
+from services.progress import detail
 import os
 from PIL import Image
-from agents.poster import direct, render
+from agents.poster import direct, render, LAYOUTS
+from services.products import matches, compose
 import logging
 from agents.state_model import AgentState
 from agents.template_manager import load_template
@@ -37,8 +39,10 @@ def run_image_agent(state: AgentState) -> AgentState:
     creative = state.get("creative_assets") or {"posts": [], "reels": []}
     creative_posts = {p.get("day"): p for p in creative.get("posts", []) if isinstance(p, dict)}
     
+    used = set()
     for day_data in days_to_process:
         day_num = day_data["day"]
+        detail(state, f"Poster {len(posts_results)+1} of {len(days_to_process)} · Day {day_num}")
         logger.info(f"Generating creative for Day {day_num} (Post)...")
         
         creative_post = creative_posts.get(day_num, {})
@@ -54,11 +58,22 @@ def run_image_agent(state: AgentState) -> AgentState:
         )
         file_path = os.path.join(outputs_dir, f"day_{day_num}_post.png")
         brief = direct(day_data, creative_post, biz)
+        previous = next(iter(state.get("memory", [])), {}).get("posts", [])
+        last = previous[len(posts_results)].get("layout") if len(previous)>len(posts_results) else None
+        if brief["layout"] in used or brief["layout"] == last:
+            alternative = next((style for style in ("journal","postcard",*LAYOUTS)
+                                if style not in used and style != last), "split")
+            brief = direct(day_data, dict(creative_post, layout=alternative), biz)
+        used.add(brief["layout"])
         boosted_prompt = f"{optimized_prompt}, {brand_voice}, editorial photography, natural light, {brief['framing']}, no text"
         sources = os.path.join(outputs_dir, "sources")
         os.makedirs(sources, exist_ok=True)
         source = os.path.join(sources, f"day_{day_num}.png")
-        success = generator.generate(boosted_prompt, (1080, 1350), source)
+        products = matches(state, day_data["topic"], brief["headline"], creative_post.get("products"), optimized_prompt)
+        # A tall journal column needs stacked panels instead of a second horizontal crop.
+        photo_size = (810, 1347) if brief["layout"] == "journal" and len(products)>1 else (1080, 1350)
+        success = (compose(products, photo_size, source) if products
+                   else generator.generate(boosted_prompt, (1080, 1350), source))
         if success:
             try:
                 render(source, file_path, brief, biz, state.get("brand_logo"), state.get("media"))
@@ -80,6 +95,7 @@ def run_image_agent(state: AgentState) -> AgentState:
         posts_results.append({
             "day": day_num,
             "creative_brief": brief,
+            "product_names": [p["name"] for p in products],
             "source_path": source if success else None,
             "optimized_image_prompt": boosted_prompt,
             "image_prompt": optimized_prompt,
@@ -89,7 +105,7 @@ def run_image_agent(state: AgentState) -> AgentState:
         })
         
         # Log ₹0 tool spend (HF Serverless + Qwen are free tier)
-        provider_name = type(generator.generator).__name__ if success else "Local preview"
+        provider_name = "Product library" if products else type(generator.generator).__name__ if success else "Local preview"
         state["spend_log"] = llm_helper.log_spend(state["spend_log"], "ImageAgent", f"Image Generator ({provider_name})", 0.0)
 
     state["posts"] = posts_results

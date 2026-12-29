@@ -39,7 +39,7 @@ class ReelPlanTests(unittest.TestCase):
         state = dict(content_plan=dict(days=[self.day]), strategy={}, config={}, errors=[],
                      execution_logs=[], spend_log=[])
         creative = dict(posts=[dict(day=1)], reels=[dict(day=2, scene_plan=self.scenes,
-                                                       voiceover_text="Hello.")])
+                                                       voiceover_text="Need a short break? Take a seat by the window. Enjoy the warmth of a fresh cup of coffee. Bring a friend to visit us.")])
         with patch("services.llm_client.LLMClient.generate_json", return_value=creative):
             run_content_writer_agent(state)
         self.assertFalse(state["errors"])

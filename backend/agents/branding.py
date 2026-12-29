@@ -2,14 +2,15 @@ import base64
 import io
 from pathlib import Path
 from typing import Literal
-
 from PIL import Image, ImageOps, ImageFilter, ImageStat
 from pydantic import BaseModel, Field
+from services.products import Product
 
 MUSIC = Path(__file__).resolve().parents[1] / "memory" / "music"
 
 
 class Media(BaseModel):
+    products: list[Product] = Field(default_factory=list, max_length=12)
     posters: bool = True
     reels: bool = True
     covers: bool = True

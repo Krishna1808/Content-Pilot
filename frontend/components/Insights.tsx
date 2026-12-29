@@ -11,9 +11,12 @@ export function Score({review, post}: {review?: ComplianceCheck; post: PostAsset
     {review && <details className="insight">
       <summary>AI poster score · {review.score == null ? "Unavailable" : review.score + "/100"}</summary>
       {review.scores ? <>
-        {dimensions.map(([key,label,weight]) => <div className="score-line" key={key}>
-          <span>{label} · {weight}%</span><progress value={review.scores?.[key]} max="100" />
-          <strong>{review.scores?.[key]}</strong>
+        {dimensions.map(([key,label,weight]) => <div key={key}>
+          <div className="score-line">
+            <span>{label} · {weight}%</span><progress value={review.scores?.[key]} max="100" />
+            <strong>{review.scores?.[key]}</strong>
+          </div>
+          {review.evidence?.[key] && <p className="score-reason">{review.evidence[key]}</p>}
         </div>)}
         {review.suggestion && <p>{review.suggestion}</p>}
         <small>Weighted visual estimate. Actual reach and conversions are unknown.</small>

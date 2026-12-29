@@ -8,12 +8,21 @@ from services.visual_review import review_posters
 from services.readiness import media_digest
 
 
-def candidate(state, post, brief, regenerate=False, issue=None, preview=None):
+def candidate(state, post, brief, regenerate=False, issue=None, preview=None, product=None):
     day = post["day"]
     root = Path(state["config"]["paths"]["posts"])
     token = uuid4().hex
     source = post.get("source_path") or post["image_file_path"]
     prompt = post.get("optimized_image_prompt") or post["image_prompt"]
+    if product:
+        from services.products import path
+        source = path(product["id"])
+        if preview is None:
+            import shutil
+            dest = root / "sources" / f"{day}_{token}.jpg"
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(source, dest)
+            source = dest
     if regenerate:
         source = root / "sources" / f"{day}_{token}.png"
         source.parent.mkdir(exist_ok=True, parents=True)
@@ -29,6 +38,7 @@ def candidate(state, post, brief, regenerate=False, issue=None, preview=None):
     render(source, preview if preview is not None else dest, brief,
            state["business_details"], state.get("brand_logo"), state.get("media"))
     return dict(post, creative_brief=brief, source_path=str(source),
+                product_names=[product["name"]] if product else [] if regenerate else post.get("product_names", []),
                 image_file_path=str(dest), approved=False, optimized_image_prompt=prompt)
 
 
@@ -49,7 +59,7 @@ def inspect_posts(state, posts, repair):
             continue
         day = check["day"]
         post = next(p for p in posts if p["day"] == day)
-        if not post.get("source_path") or post.get("repair") or post.get("approved"):
+        if post.get("product_names") or not post.get("source_path") or post.get("repair") or post.get("approved"):
             continue
         # Replacing the underlying photograph cannot correct overlay typography.
         if any(term in check["note"].lower() for term in

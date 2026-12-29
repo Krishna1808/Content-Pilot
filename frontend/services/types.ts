@@ -87,6 +87,7 @@ export interface ContentPlan {
 }
 
 export interface PostAsset {
+  product_names?: string[];
   repeats?: {field:string; source:string}[];
   feedback?: string;
   locked?: boolean;
@@ -103,6 +104,7 @@ export interface PostAsset {
 }
 
 export interface VideoScene {
+  product_names?: string[];
   role?: string;
   start_sec?: number;
   scene: number;
@@ -125,6 +127,7 @@ export interface ReelAsset {
 }
 
 export interface ComplianceCheck {
+  evidence?: Record<string,string>;
   score?: number;
   scores?: Record<string,number>;
   suggestion?: string;
@@ -173,6 +176,8 @@ export interface CampaignSummary {
 }
 
 export interface AgentState {
+  media?: { products?: {id:string; name:string}[] };
+  progress?: { step:number; total:number; detail:string; elapsed:number };
   memory?: {name:string; topics:string[]; posts:{feedback:string}[]}[];
   revision?: number;
   resume_stage?: string;

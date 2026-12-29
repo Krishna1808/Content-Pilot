@@ -230,6 +230,14 @@ export default function WorkspacePage() {
       running={campaignStatus === "running"}
       online={!!state}
     >
+      {campaignStatus === "running" && state?.progress && (
+        <div role="status" className="notice stage-progress">
+          <strong>Step {state.progress.step} of {state.progress.total}</strong>
+          <progress aria-label="Completed steps" max={state.progress.total} value={state.progress.step-1}/>
+          <span>{state.progress.detail || state.current_agent.replace(/([a-z])([A-Z])/g,"$1 $2")}</span>
+          <small>{state.progress.elapsed}s in this step</small>
+        </div>
+      )}
       {state?.strategy && (
         <p className="notice">
           Active campaign · {state.campaign_name} ·{" "}
