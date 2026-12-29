@@ -54,6 +54,7 @@ export interface BusinessAnalysis {
 }
 
 export interface Strategy {
+  recommendations?: {stage:string; idea:string; reason:string}[];
   objective: string;
   target_audience: string;
   content_pillars: string[];
@@ -68,6 +69,9 @@ export interface Strategy {
 }
 
 export interface CalendarDay {
+  scheduled?: string;
+  timing_reason?: string;
+  seasonal_idea?: string;
   day: number;
   format: "post" | "reel";
   topic: string;
@@ -83,6 +87,9 @@ export interface ContentPlan {
 }
 
 export interface PostAsset {
+  repeats?: {field:string; source:string}[];
+  feedback?: string;
+  locked?: boolean;
   history?: { image_file_path: string; caption: string; archived_at: string }[];
   approved?: boolean;
   review_issue?: string;
@@ -106,6 +113,8 @@ export interface VideoScene {
 }
 
 export interface ReelAsset {
+  scene_files?: string[];
+  history?: {video_file_path:string; voiceover_text:string}[];
   visual_direction?: string;
   day: number;
   script: string;
@@ -116,6 +125,9 @@ export interface ReelAsset {
 }
 
 export interface ComplianceCheck {
+  score?: number;
+  scores?: Record<string,number>;
+  suggestion?: string;
   item: string;
   status: "pass" | "flag" | "warning" | "skipped";
   note: string;
@@ -145,6 +157,11 @@ export interface ExecutionLogEntry {
 }
 
 export interface CampaignSummary {
+  quality?: number|null;
+  consistency?: number|null;
+  approved?: number;
+  rated?: number;
+  requests?: number;
   id: string;
   name: string;
   created: string;
@@ -156,6 +173,7 @@ export interface CampaignSummary {
 }
 
 export interface AgentState {
+  memory?: {name:string; topics:string[]; posts:{feedback:string}[]}[];
   revision?: number;
   resume_stage?: string;
   stage_failure?: string;

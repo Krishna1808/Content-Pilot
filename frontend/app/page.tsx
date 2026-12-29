@@ -348,7 +348,9 @@ export default function WorkspacePage() {
           />
         )}
         {activeTab === "calendar" && (
-          <ContentCalendarView state={data} onNavigate={setActiveTab} />
+          <ContentCalendarView key={data.campaign_id} state={data} onChange={next => {
+            if (next.campaign_id === selectedCampaign()) setState(next);
+          }} />
         )}
         {activeTab === "posts" && <AssetGalleryView key={data.campaign_id} state={data} onChange={next => {
           if (next.campaign_id === selectedCampaign()) setState(next);

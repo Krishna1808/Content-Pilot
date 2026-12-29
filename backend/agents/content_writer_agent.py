@@ -1,4 +1,5 @@
 import json
+from services.intelligence import guidance
 import logging
 from agents.state_model import AgentState
 from agents.template_manager import load_template
@@ -11,7 +12,7 @@ logger = logging.getLogger("ContentPilot.ContentWriterAgent")
 def run_content_writer_agent(state: AgentState) -> AgentState:
     logger.info("Starting Content Writer Agent...")
     content_plan = state["content_plan"]
-    strategy = state["strategy"]
+    strategy = {k:v for k,v in state["strategy"].items() if k != "recommendations"}
     config = state["config"]
 
     try:
@@ -33,7 +34,7 @@ def run_content_writer_agent(state: AgentState) -> AgentState:
         creative = LLMClient("creative", config).generate_json(
             agent_name="ContentWriterAgent",
             system_prompt=system_prompt,
-            user_prompt=user_prompt,
+            user_prompt=user_prompt + guidance(state),
         )
 
         for group in ("posts", "reels"):

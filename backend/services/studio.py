@@ -35,7 +35,12 @@ def candidate(state, post, brief, regenerate=False, issue=None, preview=None):
 def inspect_posts(state, posts, repair):
     for index, post in enumerate(sorted(state["posts"], key=lambda p: p["day"])):
         post["vision_reviewer"] = "gemini" if index < 3 else "groq"
-    checks = review_posters(posts)
+    brand = state.get("business_details", {})
+    style = " · Brand style " + " ".join(str(brand.get(k, ""))[:20]
+                                         for k in ("color", "accent", "typography"))
+    def inspect(batch):
+        return review_posters([dict(post, _style=style) for post in batch] if brand else batch)
+    checks = inspect(posts)
     if not repair:
         return checks
     replacements = {}
@@ -57,7 +62,7 @@ def inspect_posts(state, posts, repair):
         except (OSError, ValueError, RuntimeError):
             check["note"] += " Replacement failed. Original retained."
     if replacements:
-        results = {c.get("day"): c for c in review_posters(list(replacements.values()))}
+        results = {c.get("day"): c for c in inspect(list(replacements.values()))}
         for check in checks:
             day = check.get("day")
             if day not in replacements:
@@ -72,6 +77,7 @@ def inspect_posts(state, posts, repair):
                 post = next(p for p in posts if p["day"] == day)
                 post["repair"]["result"] = "replaced"
                 post.update(replacements[day], reviewed_sha256=digest)
+                check.clear()
                 check.update(result)
                 check["note"] = "Regenerated once. " + check["note"]
             else:
