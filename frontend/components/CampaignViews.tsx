@@ -1136,7 +1136,8 @@ export const AssetGalleryView: React.FC<{
                           <li key={scene.scene} className="border-t border-current/10 pt-2">
                             <strong>{scene.role}</strong>
                             <span className="ml-3 tabular-nums">{(scene.start_sec ?? 0).toFixed(1)}–{((scene.start_sec ?? 0) + scene.duration_sec).toFixed(1)}s</span>
-                            <p className="mt-1 leading-relaxed">{scene.description || scene.image_prompt}</p>
+                            {!!scene.product_names?.length && <p>Brand photos · {scene.product_names.join(" + ")}</p>}
+                        <p className="mt-1 leading-relaxed">{scene.description || scene.image_prompt}</p>
                             {["Hook", "Action"].includes(scene.role ?? "") && <p className="mt-1 font-semibold">{scene.subtitle}</p>}
                           </li>
                         ))}

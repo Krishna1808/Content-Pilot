@@ -1,9 +1,11 @@
+from services.progress import detail
 import os
 import logging
 import numpy as np
 from PIL import Image
 from agents.reel_plan import direction, storyboard
 from agents.branding import Media, MUSIC
+from services.products import matches, compose
 from agents.reel_effects import make_cover, overlays, sentence_times, soundtrack
 from moviepy import ImageClip, AudioFileClip, CompositeVideoClip, CompositeAudioClip
 from moviepy.video.fx import CrossFadeIn
@@ -84,6 +86,8 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
     
     for day_data in days_to_process:
         day_num = day_data["day"]
+        stage = f"Reel {len(reels_results)+1} of {len(days_to_process)} · Day {day_num}"
+        detail(state, stage+" · Recording narration")
         logger.info(f"Generating creative for Day {day_num} (Reel)...")
         
         script = ""
@@ -166,7 +170,7 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
             
         # 3. Generate individual images for each scene
         scene_clips = []
-        temp_image_paths = []
+        scene_files = []
         
         scene_plan = storyboard(scene_plan, day_data, max(options.duration, audio_duration),
                                 sentence_times(voiceover_text, words))
@@ -174,6 +178,7 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
         overlap = 0.5
         for scene in scene_plan:
             scene_num = scene["scene"]
+            detail(state, f"{stage} · Shot {scene_num} of {len(scene_plan)}")
             raw_prompt = scene.get("image_prompt") or scene.get("description") or day_data["content_idea"]
             subtitle_text = scene["subtitle"]
             adjusted_dur = scene["duration_sec"] + (overlap if scene_num < len(scene_plan) else 0)
@@ -181,12 +186,17 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
             scene_img_path = os.path.join(outputs_dir, f"day_{day_num}_scene_{scene_num}.png")
             if reuse and scene_num != replace_scene:
                 scene_img_path = reuse[scene_num - 1]
-            temp_image_paths.append(scene_img_path)
+            scene_files.append(scene_img_path)
             
             boosted_scene_prompt = f"{visual}. {raw_prompt}. No text, signage or logos."
             # Render visual background using optimized prompt
-            success = bool(reuse and scene_num != replace_scene) or img_generator.generate(
-                boosted_scene_prompt, (1080, 1920), scene_img_path)
+            if reuse and scene_num != replace_scene:
+                success = True
+            else:
+                products = matches(state, raw_prompt, scene.get("description"), scene.get("products"))
+                scene["product_names"] = [p["name"] for p in products]
+                success = (compose(products, (1080,1920), scene_img_path) if products else
+                           img_generator.generate(boosted_scene_prompt, (1080, 1920), scene_img_path))
             
             if not success:
                 logger.warning(f"Failed to generate background for Day {day_num} Scene {scene_num}. Resorting to local PIL backdrop.")
@@ -243,6 +253,7 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
                     video_clip = video_clip.with_audio(mixed_audio)
                     
                 # 6. Render MP4 file via FFmpeg (high quality 24fps, medium preset)
+                detail(state, stage+" · Encoding MP4")
                 video_clip.write_videofile(
                     video_path,
                     fps=24,
@@ -275,7 +286,7 @@ def run_video_agent(state: AgentState, reuse=None, replace_scene=None) -> AgentS
             "visual_direction": visual,
             "scene_plan": scene_plan,
             "voiceover_text": voiceover_text,
-            "scene_files": temp_image_paths,
+            "scene_files": scene_files,
             "thumbnail_file_path": cover_path,
             "video_file_path": video_path
         })

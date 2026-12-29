@@ -25,6 +25,9 @@ readability, cta, originality, each 0 to 100) and suggestion (one specific
 action to improve the weakest area). Assess visual appeal, brand fit against
 the supplied palette and style, marketing clarity, legibility, call to action
 and creative distinctiveness. 50 is average and 90 is exceptional.
+Add evidence, an object with the same six keys as scores. For each write a
+specific visible detail justifying that score in under ten words. Never
+predict reach, sales or engagement. Judge uniqueness within this batch.
 Use warning only for a visible defect. Include every day exactly once."""
 
 def label(post):
@@ -130,7 +133,7 @@ def groq_batch(posts):
         response = vision_post("Groq vision", "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": "Bearer " + key},
             json=dict(model="qwen/qwen3.8-27b", messages=[dict(role="user", content=parts)],
-                      temperature=0, max_completion_tokens=1100, reasoning_effort="none",
+                      temperature=0, max_completion_tokens=2000, reasoning_effort="none",
                       response_format={"type": "json_object"}),
             timeout=(5, 50), allow_redirects=False)
         if response.status_code == 429:

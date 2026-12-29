@@ -760,3 +760,15 @@ footer p {
 .date-grid { display:grid; grid-template-columns:repeat(7,minmax(94px,1fr)); gap:5px; min-width:700px; font-size:12px; margin:16px 0; }
 .date-grid div { padding:6px; background:var(--canvas); min-height:62px; border-radius:9px; }
 .date-grid button { display:block; background:var(--soft); width:100%; padding:5px; cursor:grab; text-align:left; overflow-wrap:anywhere; margin-top:4px; }
+
+.product-library { grid-column:1/-1; padding-bottom:20px; border-bottom:1px solid var(--line); }
+.photo-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(138px,1fr)); gap:14px; margin:16px 0; }
+.photo-list div { background:var(--soft); border-radius:14px; padding:10px; font-size:13px; overflow-wrap:anywhere; }
+.photo-list img { border-radius:9px; width:100%; height:120px; object-fit:cover; margin-bottom:8px; }
+.photo-list button { display:block; font-size:12px; padding:5px 0; }
+.product-library .media-options { margin-bottom:4px; }
+.product-library small, .insight .score-reason { color:var(--muted); font-size:12px; }
+.insight .score-reason { margin:-4px 0 12px; }
+.stage-progress { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.stage-progress progress { accent-color:var(--primary); max-width:120px; height:9px; }
+.stage-progress small { margin-left:auto; }

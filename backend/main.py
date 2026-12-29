@@ -215,10 +215,41 @@ def get_campaign_state(campaign_id: Optional[str] = None):
             active = load_state_from_db(SESSION_ID) or {}
             is_running = bool(state.get("campaign_id") and active.get("campaign_id") == state["campaign_id"])
     
+    if is_running:
+        from services.progress import read
+        state["progress"] = read(state)
     return {
         "status": "running" if is_running else "idle",
         "state": state
     }
+
+@app.post("/api/products")
+async def upload_product(request: Request):
+    from services.products import store_photo
+    from PIL import Image
+    from starlette.concurrency import run_in_threadpool
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk) > 10*1024*1024:
+            raise HTTPException(413, "Choose a photo up to 10 MB.")
+        data.extend(chunk)
+    try:
+        return {"id": await run_in_threadpool(store_photo, data)}
+    except (OSError, ValueError, Image.DecompressionBombError, SyntaxError) as exc:
+        raise HTTPException(422, "Use a still JPEG, PNG or WebP at least 300 px per side and up to 16 MP.") from exc
+
+
+@app.get("/api/products/{token}")
+def product_photo(token: str):
+    from services.products import path
+    try:
+        photo = path(token)
+    except ValueError:
+        raise HTTPException(404, "Photo not found.")
+    if not photo.is_file():
+        raise HTTPException(404, "Photo not found.")
+    return FileResponse(photo, media_type="image/jpeg")
+
 
 @app.post("/api/music")
 async def upload_music(request: Request):
@@ -258,6 +289,13 @@ def run_phase1(brief: CampaignBrief):
         if _RUNNING_THREAD and _RUNNING_THREAD.is_alive():
             raise HTTPException(status_code=400, detail="A pipeline task is already executing.")
             
+    if brief.brand and brief.brand.media:
+        from services.products import path
+        products = brief.brand.media.products
+        if len({p.name.casefold() for p in products}) != len(products):
+            raise HTTPException(422, "Use distinct names for product photos.")
+        if any(not path(p.id).is_file() for p in products):
+            raise HTTPException(422, "Re-upload missing product photos in Brand Kit.")
     if brief.brand and brief.brand.media and brief.brand.media.track:
         if not (MUSIC / brief.brand.media.track).is_file():
             raise HTTPException(422, "Upload the missing soundtrack again or switch music off.")
@@ -569,6 +607,7 @@ def save_campaign_config(config: Dict[str, Any]):
 
 
 class StudioEdit(CampaignVersion):
+    product: str = ""
     history_index: Optional[int] = Field(default=None, ge=0)
     manual_review: bool = False
     version: str
@@ -635,7 +674,7 @@ def edit_post(day: int, change: StudioEdit):
         if change.layout not in LAYOUTS or not all(
                 value.strip() for value in (change.headline, change.cta, change.caption)):
             raise HTTPException(422, "Choose a layout and fill all text fields.")
-        if "source_path" in post and not post["source_path"] and change.action != "regenerate":
+        if "source_path" in post and not post["source_path"] and change.action != "regenerate" and not change.product:
             raise HTTPException(409, "Regenerate this missing photo first.")
         brief = dict(layout=change.layout, typography=change.typography,
                      headline=change.headline.strip(), cta=change.cta.strip(),
@@ -649,13 +688,19 @@ def edit_post(day: int, change: StudioEdit):
                             color=brand.get("color") or "#37473a", accent=brand.get("accent") or "#ebd5ac",
                             headline=brand["name"], cta="Learn more")
             same_design = all(brief[k] == (prior.get(k) or v) for k, v in defaults.items())
+            if change.product:
+                selected = next((p for p in state.get("media",{}).get("products",[]) if p["id"] == change.product), None)
+                if not selected or change.action == "regenerate":
+                    raise HTTPException(422, "Choose a valid product or generate a new photo.")
+                same_design = False
             caption_only = change.action == "save" and same_design
             if caption_only:
                 updated = {"approved": False}
             elif change.action == "preview" and same_design:
                 return FileResponse(post["image_file_path"], media_type="image/png")
             else:
-                updated = tracked(state, candidate, state, post, brief, change.action == "regenerate", preview=preview)
+                updated = tracked(state, candidate, state, post, brief, change.action == "regenerate", preview=preview,
+                                  product=selected if change.product else None)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, "Could not render. Check the photo, logo or text length.") from exc
         if preview is not None:
@@ -726,8 +771,12 @@ def edit_reel(day: int, change: ReelEdit):
     creative = next(r for r in work["creative_assets"]["reels"] if r["day"] == day)
     creative.update(voiceover_text=change.voice.strip(), script=change.voice.strip())
     scenes = creative["scene_plan"]
+    for scene, prior in zip(scenes, reel["scene_plan"]):
+        scene.pop("spoken", None)
+        scene["product_names"] = prior.get("product_names", [])
     scenes[0]["subtitle"], scenes[-1]["subtitle"] = change.opening.strip(), change.closing.strip()
     if change.scene:
+        scenes[change.scene-1].pop("products", None)
         scenes[change.scene-1].update(image_prompt=change.prompt.strip(), description=change.prompt.strip())
     tracked(state, run_video_agent, work, files, change.scene)
     if not work.get("reels") or work["execution_logs"][-1]["status"] != "success":

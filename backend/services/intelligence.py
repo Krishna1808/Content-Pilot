@@ -13,7 +13,10 @@ def score(row):
         return {}
     total = sum(scores[k] * w for k, w in WEIGHTS.items())
     tip = row.get("suggestion")
-    return dict(score=(total + 50)//100, scores={k: scores[k] for k in WEIGHTS},
+    raw = row.get("evidence")
+    evidence = {k:raw[k].strip()[:165] for k in WEIGHTS if isinstance(raw.get(k),str)
+                and raw[k].strip()} if isinstance(raw,dict) else {}
+    return dict(evidence=evidence, score=(total + 50)//100, scores={k: scores[k] for k in WEIGHTS},
                 suggestion=tip.strip()[:240] if isinstance(tip, str) else "")
 
 
